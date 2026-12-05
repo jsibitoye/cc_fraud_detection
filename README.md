@@ -1,6 +1,17 @@
-# Credit Card Fraud Detection — Minimal Pro (Nigeria-style)
+# Credit Card Fraud Detection Research
 
-This is a **clean, minimal, professional** starter for your thesis project. It uses **best practices with the least code** and is designed for **Windows 11 + VS Code**.
+This project studies how threshold selection, source dependence and investigator capacity affect card fraud detection. It includes historical synthetic experiments, a frozen ULB–Worldline benchmark, an independent Fraud Detection Handbook simulation, and a local review workbench.
+
+- [Manuscripts and revision history](publication_package/README_publication_package.md)
+- [Reproduction and scoring](docs/research/reproduction.md)
+- [ULB–Worldline benchmark](reports/independent_ulb_2026_12_05/evaluation.md)
+- [Fraud Detection Handbook simulation](reports/handbook_2026_12_05/evaluation.md)
+- [Actual issuer-control comparison requirements](docs/research/issuer-control-comparison.md)
+- [Local reviewer workbench](reviewer_app/README.md)
+
+The two public benchmark comparisons use research baselines under fixed review capacity. An actual issuer-control comparison requires aligned control decisions and mature outcomes. The local workbench requires separately authorized model artifacts and data.
+
+## Original training example
 
 ## 1) Setup (Windows PowerShell)
 ```powershell
@@ -37,4 +48,4 @@ python main.py --data data/nigeria_credit_card_fraud_dataset.csv
 ## Notes
 - We use **RandomForest (class_weight='balanced')** to handle class imbalance cleanly without SMOTE (fewer dependencies and less code).
 - We extract simple time features (hour, day-of-week, is-weekend) and one-hot encode categorical features.
-- Everything is wrapped in a **single scikit-learn Pipeline** to avoid leakage and keep code clean.
+- Everything is wrapped in a **single scikit-learn Pipeline** for training and inference. See the source-lineage and historical limitations in the current manuscript.

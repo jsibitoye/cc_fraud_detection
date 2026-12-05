@@ -2,10 +2,17 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 import time
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
+
+# Compatibility for the historical `python scripts/...py` entry points. New
+# artifact classes use a stable package path and need no caller path injection.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import joblib
 import matplotlib
@@ -305,8 +312,52 @@ def ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
+def _fraud_label_column(columns: pd.Index) -> str:
+    named_columns = [column for column in columns if isinstance(column, str)]
+    candidates = [column for column in named_columns if column.strip() == "FraudFlag"]
+    # pandas disambiguates repeated CSV headers by appending a numeric suffix.
+    has_mangled_label = any(
+        column.strip().startswith("FraudFlag.") and column.strip().split(".")[-1].isdigit()
+        for column in named_columns
+    )
+    if len(candidates) != 1 or has_mangled_label:
+        raise ValueError("Expected exactly one unambiguous FraudFlag column")
+    return candidates[0]
+
+
+def _parse_fraud_label(value: object) -> int | None:
+    text = str(value).strip()
+    if not text.isascii() or "_" in text:
+        return None
+    try:
+        label = Decimal(text)
+    except InvalidOperation:
+        return None
+    if label.is_finite() and label in (0, 1):
+        return int(label)
+    return None
+
+
+def _validated_fraud_labels(labels: pd.Series) -> pd.Series:
+    dtype = labels.dtype
+    if pd.api.types.is_integer_dtype(dtype) or pd.api.types.is_float_dtype(dtype):
+        values = labels.where(labels.isin([0, 1]))
+    else:
+        values = labels.map(_parse_fraud_label)
+    invalid = int(values.isna().sum())
+    if invalid:
+        raise ValueError(f"FraudFlag contains {invalid} missing or invalid label(s); expected 0 or 1")
+    return values.astype(int)
+
+
 def load_dataset(file_path: Path) -> pd.DataFrame:
-    df = pd.read_csv(file_path)
+    try:
+        source_label = _fraud_label_column(pd.read_csv(file_path, nrows=0).columns)
+        # Preserve label text until validation, before float parsing can round it.
+        df = pd.read_csv(file_path, dtype={source_label: "string"})
+        df[source_label] = _validated_fraud_labels(df[source_label])
+    except ValueError as exc:
+        raise ValueError(f"{file_path.name}: {exc}") from exc
     df.columns = [c.strip() for c in df.columns]
 
     missing = [c for c in BASE_REQUIRED_COLUMNS if c not in df.columns]
@@ -336,9 +387,12 @@ def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def prepare_features(df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series]:
+    label_column = _fraud_label_column(df.columns)
+    y = _validated_fraud_labels(df[label_column]).rename("FraudFlag")
     drop_cols = [c for c in EXCLUDED_MODEL_COLUMNS if c in df.columns]
+    if label_column not in drop_cols:
+        drop_cols.append(label_column)
     X = df.drop(columns=drop_cols).copy()
-    y = df["FraudFlag"].astype(int).copy()
     return X, y
 
 
@@ -694,6 +748,19 @@ def _prepare_catboost_data(X: pd.DataFrame) -> pd.DataFrame:
     return X
 
 
+def _fit_native_catboost_v2(X_train, y_train, params, thread_count=1):
+    """Shared native fit path for research CV and bounded software fixtures."""
+    from research_pipeline.catboost_v2 import FittedCatBoostModelV2, FittedCatBoostPreprocessorV2
+
+    preprocessor = FittedCatBoostPreprocessorV2().fit(X_train, y_train)
+    model = CatBoostClassifier(
+        **params, eval_metric="AUC", loss_function="Logloss", auto_class_weights="Balanced",
+        verbose=False, allow_writing_files=False, random_state=RANDOM_STATE, thread_count=thread_count,
+    )
+    model.fit(preprocessor.transform(X_train), y_train, cat_features=preprocessor.categorical_columns_)
+    return FittedCatBoostModelV2(preprocessor, model)
+
+
 def run_search_for_catboost(
     X_train: pd.DataFrame,
     y_train: pd.Series,
@@ -701,6 +768,7 @@ def run_search_for_catboost(
     use_smote: bool,
     n_iter: int = 30,
     quick: bool = False,
+    fixed_params: Dict[str, Any] | None = None,
 ) -> Tuple[Any, Dict[str, Any], float]:
     """
     Standard fix:
@@ -720,6 +788,8 @@ def run_search_for_catboost(
     }
 
     if use_smote:
+        if fixed_params is not None:
+            raise ValueError("Fixed-configuration verification supports native CatBoost only")
         pipeline = ImbPipeline(steps=[
             ("feature_engineering", LeakageSafeFeatureEngineer()),
             ("preprocess", build_tree_preprocessor(X_train.columns.tolist())),
@@ -752,7 +822,9 @@ def run_search_for_catboost(
     X_train_cb_raw = X_train.reset_index(drop=True)
     y_train_cb = y_train.reset_index(drop=True)
 
-    sampler = list(ParameterSampler(param_space, n_iter=n_iter, random_state=RANDOM_STATE))
+    sampler = [dict(fixed_params)] if fixed_params is not None else list(
+        ParameterSampler(param_space, n_iter=n_iter, random_state=RANDOM_STATE)
+    )
     best_score = -math.inf
     best_params: Dict[str, Any] | None = None
 
@@ -766,23 +838,8 @@ def run_search_for_catboost(
             X_val_raw = X_train_cb_raw.iloc[val_idx].copy()
             y_tr = y_train_cb.iloc[train_idx]
             y_val = y_train_cb.iloc[val_idx]
-            fold_engineer = LeakageSafeFeatureEngineer().fit(X_tr_raw, y_tr)
-            X_tr = _prepare_catboost_data(fold_engineer.transform(X_tr_raw))
-            X_val = _prepare_catboost_data(fold_engineer.transform(X_val_raw))
-            cat_features = _available_columns(X_tr.columns.tolist(), CATEGORICAL_COLS)
-
-            model = CatBoostClassifier(
-                **params,
-                eval_metric="AUC",
-                loss_function="Logloss",
-                auto_class_weights="Balanced" if not use_smote else None,
-                verbose=False,
-                allow_writing_files=False,
-                random_state=RANDOM_STATE,
-            )
-
-            model.fit(X_tr, y_tr, cat_features=cat_features)
-            y_val_proba = model.predict_proba(X_val)[:, 1]
+            model = _fit_native_catboost_v2(X_tr_raw, y_tr, params)
+            y_val_proba = model.predict_fraud_proba(X_val_raw)
             score = average_precision_score(y_val, y_val_proba)
             fold_scores.append(float(score))
 
@@ -794,23 +851,10 @@ def run_search_for_catboost(
     if best_params is None:
         raise RuntimeError("CatBoost tuning failed to select parameters.")
 
-    final_engineer = LeakageSafeFeatureEngineer().fit(X_train_cb_raw, y_train_cb)
-    X_train_cb = _prepare_catboost_data(final_engineer.transform(X_train_cb_raw))
-
-    final_model = CatBoostClassifier(
-        **best_params,
-        eval_metric="AUC",
-        loss_function="Logloss",
-        auto_class_weights="Balanced" if not use_smote else None,
-        verbose=False,
-        allow_writing_files=False,
-        random_state=RANDOM_STATE,
-    )
-    final_cat_features = _available_columns(X_train_cb.columns.tolist(), CATEGORICAL_COLS)
-    final_model.fit(X_train_cb, y_train_cb, cat_features=final_cat_features)
+    final_model = _fit_native_catboost_v2(X_train_cb_raw, y_train_cb, best_params)
 
     elapsed = time.time() - start
-    return CatBoostFeatureSafeModel(final_engineer, final_model), best_params, elapsed
+    return final_model, best_params, elapsed
 
 
 def save_best_model(

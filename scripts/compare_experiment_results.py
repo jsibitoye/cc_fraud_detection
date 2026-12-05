@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from output_guard import create_new_output
 
 import matplotlib
 matplotlib.use("Agg")
@@ -208,11 +209,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Compare No-SMOTE and SMOTE experiment summaries.")
     parser.add_argument("--no_smote", required=True, help="Path to No-SMOTE overall_best_models.csv")
     parser.add_argument("--smote", required=True, help="Path to SMOTE overall_best_models.csv")
-    parser.add_argument("--outdir", default="results_comparison", help="Directory for comparison outputs")
+    parser.add_argument("--outdir", required=True, help="Fresh output directory under runs/")
     args = parser.parse_args()
 
-    outdir = Path(args.outdir)
-    outdir.mkdir(parents=True, exist_ok=True)
+    outdir = create_new_output(Path(args.outdir))
 
     no_smote_df = read_overall_csv(Path(args.no_smote), "No-SMOTE")
     smote_df = read_overall_csv(Path(args.smote), "SMOTE")

@@ -1,0 +1,10 @@
+{
+  "name": "fraud-review-workbench",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.14.0" },
+  "scripts": { "build": "vite build", "test:e2e": "playwright test" },
+  "dependencies": { "react": "19.3.1", "react-dom": "19.3.1" },
+  "devDependencies": { "@playwright/test": "1.65.2", "vite": "8.4.1" }
+}

@@ -4,6 +4,7 @@ import argparse
 import subprocess
 import sys
 from pathlib import Path
+from output_guard import validate_distinct_outputs
 
 import pandas as pd
 
@@ -52,11 +53,11 @@ def main() -> None:
     parser.add_argument("--smote_root", default="results_standard_smote")
     parser.add_argument("--threshold_mode", choices=["max_f1", "recall_constrained"], default="max_f1")
     parser.add_argument("--min_recall", type=float, default=0.85)
-    parser.add_argument("--no_smote_threshold_outdir", default="results_threshold_tuning_no_smote")
-    parser.add_argument("--smote_threshold_outdir", default="results_threshold_tuning_smote")
+    parser.add_argument("--no_smote_threshold_outdir", required=True)
+    parser.add_argument("--smote_threshold_outdir", required=True)
     parser.add_argument("--compare_no_smote_csv", default=None)
     parser.add_argument("--compare_smote_csv", default=None)
-    parser.add_argument("--comparison_outdir", default="results_comparison")
+    parser.add_argument("--comparison_outdir", required=True)
     args = parser.parse_args()
 
     py = args.python_bin
@@ -65,6 +66,7 @@ def main() -> None:
     no_smote_threshold_outdir = Path(args.no_smote_threshold_outdir)
     smote_threshold_outdir = Path(args.smote_threshold_outdir)
     comparison_outdir = Path(args.comparison_outdir)
+    validate_distinct_outputs([no_smote_threshold_outdir, smote_threshold_outdir, comparison_outdir])
     compare_no_smote_csv = Path(args.compare_no_smote_csv) if args.compare_no_smote_csv else no_smote_root / "overall_best_models.csv"
     compare_smote_csv = Path(args.compare_smote_csv) if args.compare_smote_csv else smote_root / "overall_best_models.csv"
 

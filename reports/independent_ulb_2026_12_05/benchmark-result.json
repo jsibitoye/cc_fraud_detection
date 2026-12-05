@@ -1,0 +1,603 @@
+{
+  "cohort": {
+    "duplicate_groups_excluded": 773,
+    "duplicate_rows_excluded": 1854,
+    "label_delay_seconds": 3600,
+    "partitions": {
+      "calibration": {
+        "assigned_rows": 42443,
+        "delay_excluded_rows": 8169,
+        "eligible_row_id_sha256": "b88ad1cf8481e56538085f3a982e0a273a7a68a7a4d69fd655402a16f1b24d53",
+        "eligible_rows": 34274,
+        "first_elapsed_second": 120397.0,
+        "last_elapsed_second": 139294.0,
+        "maturity_cutoff_elapsed_second": 139294.0
+      },
+      "final": {
+        "assigned_rows": 42439,
+        "eligible_row_id_sha256": "29ac264f19f5c7a58b0af3fc9fa90d16193b2a376b6f64df6f3aab05fa555519",
+        "eligible_rows": 42439,
+        "first_elapsed_second": 151327.0,
+        "last_elapsed_second": 172792.0
+      },
+      "fit": {
+        "assigned_rows": 169772,
+        "delay_excluded_rows": 6316,
+        "eligible_row_id_sha256": "d7ea73b740843166bcd89bc6132022238f32132a605e5a95baae5c45d4e45d09",
+        "eligible_rows": 163456,
+        "first_elapsed_second": 0.0,
+        "last_elapsed_second": 120396.0,
+        "maturity_cutoff_elapsed_second": 120396.0
+      },
+      "validation": {
+        "assigned_rows": 28299,
+        "delay_excluded_rows": 8191,
+        "eligible_row_id_sha256": "7c8baaa675c696c09ff15ad849b8f580854eab2a7cfea576da471e6c8fff0be4",
+        "eligible_rows": 20108,
+        "first_elapsed_second": 139295.0,
+        "last_elapsed_second": 151326.0,
+        "maturity_cutoff_elapsed_second": 151326.0
+      }
+    },
+    "row_id_convention": "Zero-based CSV data row before chronological sorting",
+    "source_already_sorted": true,
+    "source_rows": 284807,
+    "source_sha256": "76274b691b16a6c49d3f159c883398e03ccd6d1ee12d9d8ee38f4b4b98551a89"
+  },
+  "development_support": {
+    "calibration": 33,
+    "fit": 328,
+    "validation": 25
+  },
+  "evaluation_scope": "Independent-source retrospective ULB benchmark; synthetic review quotas",
+  "freeze_sha256": "08e73250b6e05a50ce0d91e8950f1fc0a66795be88134e09be6a618f04c75e61",
+  "metrics": {
+    "capacities": [
+      {
+        "available_slots": 209,
+        "blocks": [
+          {
+            "available_slots": 40,
+            "block_index": 42,
+            "eligible_rows": 8130,
+            "fraud_cases": 18,
+            "true_positives": {
+              "amount": 1,
+              "catboost": 15,
+              "logistic": 15
+            }
+          },
+          {
+            "available_slots": 37,
+            "block_index": 43,
+            "eligible_rows": 7598,
+            "fraud_cases": 12,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 10,
+              "logistic": 9
+            }
+          },
+          {
+            "available_slots": 38,
+            "block_index": 44,
+            "eligible_rows": 7746,
+            "fraud_cases": 10,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 9,
+              "logistic": 9
+            }
+          },
+          {
+            "available_slots": 38,
+            "block_index": 45,
+            "eligible_rows": 7740,
+            "fraud_cases": 2,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 2,
+              "logistic": 1
+            }
+          },
+          {
+            "available_slots": 32,
+            "block_index": 46,
+            "eligible_rows": 6415,
+            "fraud_cases": 6,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 3,
+              "logistic": 3
+            }
+          },
+          {
+            "available_slots": 24,
+            "block_index": 47,
+            "eligible_rows": 4810,
+            "fraud_cases": 4,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 3,
+              "logistic": 3
+            }
+          }
+        ],
+        "budget_bps": 50,
+        "paired_deltas": {
+          "amount": {
+            "catboost": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 201,
+              "alerts_unique_to_reference": 201,
+              "delta_interval_95": null,
+              "false_positives": -41,
+              "precision": 0.19617224880382775,
+              "recall": 0.7884615384615384,
+              "shared_alerts": 8,
+              "true_positives": 41
+            },
+            "logistic": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 202,
+              "alerts_unique_to_reference": 202,
+              "delta_interval_95": null,
+              "false_positives": -39,
+              "precision": 0.18660287081339713,
+              "recall": 0.75,
+              "shared_alerts": 7,
+              "true_positives": 39
+            }
+          },
+          "logistic": {
+            "amount": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 202,
+              "alerts_unique_to_reference": 202,
+              "delta_interval_95": null,
+              "false_positives": 39,
+              "precision": -0.18660287081339713,
+              "recall": -0.75,
+              "shared_alerts": 7,
+              "true_positives": -39
+            },
+            "catboost": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 112,
+              "alerts_unique_to_reference": 112,
+              "delta_interval_95": null,
+              "false_positives": -2,
+              "precision": 0.009569377990430622,
+              "recall": 0.038461538461538464,
+              "shared_alerts": 97,
+              "true_positives": 2
+            }
+          }
+        },
+        "policies": {
+          "amount": {
+            "alerts": 209,
+            "alerts_per_1000": 4.92471547397441,
+            "f1": 0.007662835249042145,
+            "false_negatives": 51,
+            "false_positive_rate": 0.004907164932644443,
+            "false_positives": 208,
+            "precision": 0.004784688995215311,
+            "recall": 0.019230769230769232,
+            "true_negatives": 42179,
+            "true_positives": 1
+          },
+          "catboost": {
+            "alerts": 209,
+            "alerts_per_1000": 4.92471547397441,
+            "f1": 0.3218390804597701,
+            "false_negatives": 10,
+            "false_positive_rate": 0.003939887229575106,
+            "false_positives": 167,
+            "precision": 0.20095693779904306,
+            "recall": 0.8076923076923077,
+            "true_negatives": 42220,
+            "true_positives": 42
+          },
+          "logistic": {
+            "alerts": 209,
+            "alerts_per_1000": 4.92471547397441,
+            "f1": 0.3065134099616858,
+            "false_negatives": 12,
+            "false_positive_rate": 0.00398707150777361,
+            "false_positives": 169,
+            "precision": 0.19138755980861244,
+            "recall": 0.7692307692307693,
+            "true_negatives": 42218,
+            "true_positives": 40
+          }
+        },
+        "uncertainty": {
+          "interpretation": "The window contains too few review-capable time blocks for the prespecified resampling check.",
+          "intervals_with_review_capacity": 6,
+          "minimum_intervals_for_resampling": 24,
+          "resamples": 0,
+          "status": "withheld_short_window"
+        }
+      },
+      {
+        "available_slots": 39,
+        "blocks": [
+          {
+            "available_slots": 8,
+            "block_index": 42,
+            "eligible_rows": 8130,
+            "fraud_cases": 18,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 8,
+              "logistic": 8
+            }
+          },
+          {
+            "available_slots": 7,
+            "block_index": 43,
+            "eligible_rows": 7598,
+            "fraud_cases": 12,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 7,
+              "logistic": 7
+            }
+          },
+          {
+            "available_slots": 7,
+            "block_index": 44,
+            "eligible_rows": 7746,
+            "fraud_cases": 10,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 7,
+              "logistic": 4
+            }
+          },
+          {
+            "available_slots": 7,
+            "block_index": 45,
+            "eligible_rows": 7740,
+            "fraud_cases": 2,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 1,
+              "logistic": 1
+            }
+          },
+          {
+            "available_slots": 6,
+            "block_index": 46,
+            "eligible_rows": 6415,
+            "fraud_cases": 6,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 2,
+              "logistic": 2
+            }
+          },
+          {
+            "available_slots": 4,
+            "block_index": 47,
+            "eligible_rows": 4810,
+            "fraud_cases": 4,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 3,
+              "logistic": 3
+            }
+          }
+        ],
+        "budget_bps": 10,
+        "paired_deltas": {
+          "amount": {
+            "catboost": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 38,
+              "alerts_unique_to_reference": 38,
+              "delta_interval_95": null,
+              "false_positives": -28,
+              "precision": 0.717948717948718,
+              "recall": 0.5384615384615384,
+              "shared_alerts": 1,
+              "true_positives": 28
+            },
+            "logistic": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 37,
+              "alerts_unique_to_reference": 37,
+              "delta_interval_95": null,
+              "false_positives": -25,
+              "precision": 0.6410256410256411,
+              "recall": 0.4807692307692308,
+              "shared_alerts": 2,
+              "true_positives": 25
+            }
+          },
+          "logistic": {
+            "amount": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 37,
+              "alerts_unique_to_reference": 37,
+              "delta_interval_95": null,
+              "false_positives": 25,
+              "precision": -0.6410256410256411,
+              "recall": -0.4807692307692308,
+              "shared_alerts": 2,
+              "true_positives": -25
+            },
+            "catboost": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 10,
+              "alerts_unique_to_reference": 10,
+              "delta_interval_95": null,
+              "false_positives": -3,
+              "precision": 0.07692307692307693,
+              "recall": 0.057692307692307696,
+              "shared_alerts": 29,
+              "true_positives": 3
+            }
+          }
+        },
+        "policies": {
+          "amount": {
+            "alerts": 39,
+            "alerts_per_1000": 0.9189660453827847,
+            "f1": 0.0,
+            "false_negatives": 52,
+            "false_positive_rate": 0.000920093424870833,
+            "false_positives": 39,
+            "precision": 0.0,
+            "recall": 0.0,
+            "true_negatives": 42348,
+            "true_positives": 0
+          },
+          "catboost": {
+            "alerts": 39,
+            "alerts_per_1000": 0.9189660453827847,
+            "f1": 0.6153846153846154,
+            "false_negatives": 24,
+            "false_positive_rate": 0.00025951353009177343,
+            "false_positives": 11,
+            "precision": 0.717948717948718,
+            "recall": 0.5384615384615384,
+            "true_negatives": 42376,
+            "true_positives": 28
+          },
+          "logistic": {
+            "alerts": 39,
+            "alerts_per_1000": 0.9189660453827847,
+            "f1": 0.5494505494505495,
+            "false_negatives": 27,
+            "false_positive_rate": 0.00033028994738952983,
+            "false_positives": 14,
+            "precision": 0.6410256410256411,
+            "recall": 0.4807692307692308,
+            "true_negatives": 42373,
+            "true_positives": 25
+          }
+        },
+        "uncertainty": {
+          "interpretation": "The window contains too few review-capable time blocks for the prespecified resampling check.",
+          "intervals_with_review_capacity": 6,
+          "minimum_intervals_for_resampling": 24,
+          "resamples": 0,
+          "status": "withheld_short_window"
+        }
+      },
+      {
+        "available_slots": 422,
+        "blocks": [
+          {
+            "available_slots": 81,
+            "block_index": 42,
+            "eligible_rows": 8130,
+            "fraud_cases": 18,
+            "true_positives": {
+              "amount": 2,
+              "catboost": 15,
+              "logistic": 15
+            }
+          },
+          {
+            "available_slots": 75,
+            "block_index": 43,
+            "eligible_rows": 7598,
+            "fraud_cases": 12,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 10,
+              "logistic": 10
+            }
+          },
+          {
+            "available_slots": 77,
+            "block_index": 44,
+            "eligible_rows": 7746,
+            "fraud_cases": 10,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 9,
+              "logistic": 9
+            }
+          },
+          {
+            "available_slots": 77,
+            "block_index": 45,
+            "eligible_rows": 7740,
+            "fraud_cases": 2,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 2,
+              "logistic": 2
+            }
+          },
+          {
+            "available_slots": 64,
+            "block_index": 46,
+            "eligible_rows": 6415,
+            "fraud_cases": 6,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 3,
+              "logistic": 3
+            }
+          },
+          {
+            "available_slots": 48,
+            "block_index": 47,
+            "eligible_rows": 4810,
+            "fraud_cases": 4,
+            "true_positives": {
+              "amount": 0,
+              "catboost": 3,
+              "logistic": 3
+            }
+          }
+        ],
+        "budget_bps": 100,
+        "paired_deltas": {
+          "amount": {
+            "catboost": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 400,
+              "alerts_unique_to_reference": 400,
+              "delta_interval_95": null,
+              "false_positives": -40,
+              "precision": 0.0947867298578199,
+              "recall": 0.7692307692307693,
+              "shared_alerts": 22,
+              "true_positives": 40
+            },
+            "logistic": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 411,
+              "alerts_unique_to_reference": 411,
+              "delta_interval_95": null,
+              "false_positives": -40,
+              "precision": 0.0947867298578199,
+              "recall": 0.7692307692307693,
+              "shared_alerts": 11,
+              "true_positives": 40
+            }
+          },
+          "logistic": {
+            "amount": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 411,
+              "alerts_unique_to_reference": 411,
+              "delta_interval_95": null,
+              "false_positives": 40,
+              "precision": -0.0947867298578199,
+              "recall": -0.7692307692307693,
+              "shared_alerts": 11,
+              "true_positives": -40
+            },
+            "catboost": {
+              "alerts": 0,
+              "alerts_unique_to_policy": 236,
+              "alerts_unique_to_reference": 236,
+              "delta_interval_95": null,
+              "false_positives": 0,
+              "precision": 0.0,
+              "recall": 0.0,
+              "shared_alerts": 186,
+              "true_positives": 0
+            }
+          }
+        },
+        "policies": {
+          "amount": {
+            "alerts": 422,
+            "alerts_per_1000": 9.943683875680389,
+            "f1": 0.008438818565400843,
+            "false_negatives": 50,
+            "false_positive_rate": 0.009908698421685895,
+            "false_positives": 420,
+            "precision": 0.004739336492890996,
+            "recall": 0.038461538461538464,
+            "true_negatives": 41967,
+            "true_positives": 2
+          },
+          "catboost": {
+            "alerts": 422,
+            "alerts_per_1000": 9.943683875680389,
+            "f1": 0.17721518987341772,
+            "false_negatives": 10,
+            "false_positive_rate": 0.00896501285771581,
+            "false_positives": 380,
+            "precision": 0.0995260663507109,
+            "recall": 0.8076923076923077,
+            "true_negatives": 42007,
+            "true_positives": 42
+          },
+          "logistic": {
+            "alerts": 422,
+            "alerts_per_1000": 9.943683875680389,
+            "f1": 0.17721518987341772,
+            "false_negatives": 10,
+            "false_positive_rate": 0.00896501285771581,
+            "false_positives": 380,
+            "precision": 0.0995260663507109,
+            "recall": 0.8076923076923077,
+            "true_negatives": 42007,
+            "true_positives": 42
+          }
+        },
+        "uncertainty": {
+          "interpretation": "The window contains too few review-capable time blocks for the prespecified resampling check.",
+          "intervals_with_review_capacity": 6,
+          "minimum_intervals_for_resampling": 24,
+          "resamples": 0,
+          "status": "withheld_short_window"
+        }
+      }
+    ],
+    "capacity_rule": {
+      "block_origin_elapsed_seconds": 0,
+      "block_seconds": 3600,
+      "carry_unused_capacity": false,
+      "formula": "floor(eligible transactions per block \u00d7 basis points / 10000)",
+      "rank_order": [
+        "score descending",
+        "elapsed seconds ascending",
+        "source row ID ascending"
+      ]
+    },
+    "cohort": {
+      "eligible_rows": 42439,
+      "first_elapsed_second": 151327.0,
+      "fraud_cases": 52,
+      "last_elapsed_second": 172792.0,
+      "legitimate_cases": 42387,
+      "observed_blocks": 6,
+      "prevalence": 0.0012252880605103796
+    },
+    "policies": {
+      "amount": {
+        "average_precision": 0.001695335314423464,
+        "brier_score": null,
+        "roc_auc": 0.4233176082652337
+      },
+      "catboost": {
+        "average_precision": 0.7451622837763948,
+        "brier_score": 0.0004119624620935276,
+        "roc_auc": 0.9778950730539661
+      },
+      "logistic": {
+        "average_precision": 0.6377422848741354,
+        "brier_score": 0.0006834857115056336,
+        "roc_auc": 0.9619794530616245
+      }
+    }
+  },
+  "primary_budget_bps": 50,
+  "protocol_sha256": "46b3067fb904086fef1d6b0d2acaa9f03a44305e72a69c82fc058ad99f89b2ad",
+  "revision": "cd9905c43c9053745f926bdb0f361c18f8a8aa11",
+  "scores_sha256": "5de148f36e0cce20904325fc2932df81c1cc6942222b793dca1d749ffe46c034",
+  "source": "ULB Machine Learning Group / Worldline Credit Card Fraud Detection, Kaggle version 3",
+  "source_sha256": "76274b691b16a6c49d3f159c883398e03ccd6d1ee12d9d8ee38f4b4b98551a89",
+  "support_minima_met": false
+}

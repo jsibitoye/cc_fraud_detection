@@ -1,6 +1,16 @@
-# Publication Package
+# Research Manuscripts
 
-This folder contains the IEEE-style manuscript package generated from the active research-clean repository evidence.
+## December 2026 revisions
+
+- [Consolidated manuscript PDF](revision_consolidated_2026_12_05/card-fraud-research-manuscript.pdf)
+- [Consolidated manuscript source and figures](revision_consolidated_2026_12_05/)
+- [Historical results and limitations](revision_2026_12_05/historical_results_and_limitations.md)
+- [Source dependence and external benchmark](revision_2026_12_05/source_dependence_and_external_benchmark.md)
+
+## Earlier IEEE-style package
+
+- [Original manuscript PDF](manuscript.pdf) and [Word source](manuscript.docx)
+- [Earlier IEEE-style revision PDF](final/manuscript_ieee_final.pdf) and [Word source](final/manuscript_ieee_final.docx)
 
 ## Main files
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from output_guard import create_new_output
 
 import matplotlib
 matplotlib.use("Agg")
@@ -359,8 +360,7 @@ def main() -> None:
     args = parser.parse_args()
 
     predictions_root = Path(args.predictions_root)
-    outdir = Path(args.outdir)
-    outdir.mkdir(parents=True, exist_ok=True)
+    outdir = create_new_output(Path(args.outdir))
     mode = normalize_mode(args.mode)
 
     if args.threshold_step <= 0:

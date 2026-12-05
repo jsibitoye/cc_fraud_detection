@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import precision_recall_curve, roc_curve
 from sklearn.model_selection import StratifiedKFold, train_test_split
+from output_guard import create_new_output
 
 from ml_pipeline_core import (
     CATBOOST_AVAILABLE,
@@ -18,7 +19,6 @@ from ml_pipeline_core import (
     RANDOM_STATE,
     XGBOOST_AVAILABLE,
     build_model_specs,
-    ensure_dir,
     evaluate_predictions,
     load_dataset,
     plot_confusion_matrix,
@@ -275,8 +275,7 @@ def evaluate_version(
     if not CATBOOST_AVAILABLE:
         raise RuntimeError("CatBoost is required for the full model list but is not available.")
 
-    outdir = out_root / version
-    ensure_dir(outdir)
+    outdir = create_new_output(out_root / version)
 
     df = load_dataset(dataset_path)
     full_row_count = len(df)
@@ -585,7 +584,7 @@ def evaluate_version(
 def main():
     parser = argparse.ArgumentParser(description="Standard, cross-validated fraud-model experiments across v1 to v5.")
     parser.add_argument("--data_dir", default="data", help="Directory containing version CSV files")
-    parser.add_argument("--outdir", default="results_standard", help="Directory to save outputs")
+    parser.add_argument("--outdir", required=True, help="Fresh output directory under runs/")
     parser.add_argument("--use_smote", action="store_true", help="Apply SMOTE within training folds")
     parser.add_argument(
         "--versions",
@@ -597,8 +596,7 @@ def main():
     args = parser.parse_args()
 
     data_dir = Path(args.data_dir)
-    outdir = Path(args.outdir)
-    ensure_dir(outdir)
+    outdir = create_new_output(Path(args.outdir))
 
     requested_versions = parse_versions(args.versions)
     versions = find_version_files(data_dir, requested_versions)
