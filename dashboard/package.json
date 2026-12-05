@@ -1,0 +1,11 @@
+{
+  "name": "fraud-intelligence-research-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "evidence:sync": "node scripts/extract-evidence.mjs",
+    "evidence:check": "node scripts/extract-evidence.mjs --check"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "evidence_revision": "a8df429755fd850419e8b6b0ef52a48382d267ef",
+  "digest_input": "Git blob bytes at evidence_revision",
+  "artifacts": [
+    {
+      "path": "reports/independent_ulb_2026_12_05/benchmark-result.json",
+      "sha256": "dedffc4cd2788b18e30afa9b2d0b6a9c59006ebb834000adb15c113d8c08ca56",
+      "bytes": 19191
+    },
+    {
+      "path": "reports/handbook_2026_12_05/benchmark-result.json",
+      "sha256": "2e0339ecc20d37e1175f27da51f15c3ad4bba44f82bd57f2c0668132316cda1c",
+      "bytes": 470830
+    },
+    {
+      "path": "reports/ulb_consolidated_2026_12_05/summary.json",
+      "sha256": "6890df269471cb9cb716f59d7c8a114e631c6a4ce4c069567c63f6c0d17ea70c",
+      "bytes": 386836
+    },
+    {
+      "path": "reports/validation_2026_12_05/historical-source-matrix.md",
+      "sha256": "4654b26aac434db85dd0c511a5681243e272f526969f83016d8cfe58282aa32d",
+      "bytes": 2289
+    },
+    {
+      "path": "publication_package/revision_2026_12_05/historical_results_and_limitations.md",
+      "sha256": "14ec23a0ac34fd8db80ce18b32080b0f9a7d542173b95b4fddad9fd959a8d5ba",
+      "bytes": 4528
+    },
+    {
+      "path": "publication_package/revision_2026_12_05/source_dependence_and_external_benchmark.md",
+      "sha256": "a48162a08809f7dd37c11a4cd013eaff0e5b9fcd380ed8ee0b3bfa95c67e464a",
+      "bytes": 4860
+    },
+    {
+      "path": "publication_package/revision_consolidated_2026_12_05/manuscript.md",
+      "sha256": "397f5cd66359d2b017ee4e8d3a816a411f673b49fcbe40653ee1b87d20927574",
+      "bytes": 15977
+    },
+    {
+      "path": "publication_package/revision_consolidated_2026_12_05/card-fraud-research-manuscript.pdf",
+      "sha256": "154c4e8d12ce329f5bf835f0ff750be4b1738268be4a71154950d38e16f1abed",
+      "bytes": 739408
+    },
+    {
+      "path": "publication_package/revision_consolidated_2026_12_05/historical-source-ranking.png",
+      "sha256": "4a5a4ba53bba2c0ed1ace1f2ecd832cbc7c33c90821692aeb8544a59bca78a35",
+      "bytes": 58585
+    },
+    {
+      "path": "publication_package/revision_consolidated_2026_12_05/ulb-ranking-calibration.png",
+      "sha256": "004a28fe0212ae308d2d7cf468a059b78895d786c6c456e2e35d9d8a4988d025",
+      "bytes": 192102
+    },
+    {
+      "path": "publication_package/revision_consolidated_2026_12_05/handbook-benchmark.png",
+      "sha256": "75777caa99de73201876cdcb80ff4f7e44372bee5fead256cf70181b9bec2e70",
+      "bytes": 390711
+    }
+  ]
+}

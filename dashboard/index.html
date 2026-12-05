@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101820">
+    <meta name="description" content="Explore reproducible card fraud detection research and compare which transactions different ranking policies find at equal review capacity.">
+    <title>Fraud Intelligence Research Lab</title>
+    <link rel="icon" href="./favicon.png" type="image/png" sizes="32x32">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="shell header-inner">
+        <a class="wordmark" href="#main"><span class="lab-mark" aria-hidden="true"><i></i><i></i><i></i></span> Fraud Intelligence <span class="lab-name">Research Lab</span></a>
+        <nav aria-label="Main navigation">
+          <a href="#compare">Compare</a>
+          <a href="#calculator">Calculator</a>
+          <a href="#findings">Findings</a>
+          <a href="#sources">Sources</a>
+        </nav>
+        <div class="header-actions">
+          <button id="theme-switch" class="theme-switch" type="button" aria-label="Light theme" aria-pressed="false"><span aria-hidden="true"></span></button>
+          <a class="repo-link" href="https://github.com/jsibitoye/cc_fraud_detection">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="shell">
+      <section class="hero" aria-labelledby="hero-title">
+        <div>
+          <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span> Card fraud research</p>
+          <h1 id="hero-title">What can a fixed review budget catch?</h1>
+          <p class="formal-title">Thresholds, source dependence and review capacity in card fraud detection</p>
+          <p class="hero-copy">Explore how fraud-ranking policies perform when every method receives the same number of investigator reviews.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="#compare">Explore the benchmarks <span aria-hidden="true">↓</span></a>
+            <a class="button button-outline" href="https://github.com/jsibitoye/cc_fraud_detection/blob/main/publication_package/revision_consolidated_2026_12_05/manuscript.md">Read the manuscript <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <figure class="hero-figure">
+          <figcaption>
+            <span class="eyebrow">Frozen ULB–Worldline benchmark</span>
+            <span>Fraud labels found by review capacity</span>
+          </figcaption>
+          <canvas id="capacity-curve" width="510" height="230" role="img" aria-label="Line chart showing CatBoost, logistic regression and amount-first captures across 39, 209 and 422 reviews. At the primary budget of 209 reviews, the three policies found 42, 40 and 1 fraud labels respectively."></canvas>
+          <ul class="legend" aria-label="Chart legend">
+            <li><span class="legend-mark policy-lead"></span>Frozen CatBoost</li>
+            <li><span class="legend-mark policy-model"></span>Logistic regression</li>
+            <li><span class="legend-mark policy-reference"></span>Amount first</li>
+          </ul>
+        </figure>
+      </section>
+
+      <section class="section comparison" id="compare" aria-labelledby="compare-title">
+        <div class="section-heading">
+          <div><p class="eyebrow">Recorded benchmark results</p><h2 id="compare-title">Equal-capacity comparison</h2></div>
+          <p>Choose a review budget to replay recorded aggregate results at the same capacity for every policy.</p>
+        </div>
+
+        <div class="explorer">
+          <div class="explorer-controls">
+            <label for="benchmark">Benchmark</label>
+            <select id="benchmark">
+              <option value="ulb">ULB–Worldline · Frozen policy</option>
+              <option value="handbook">Fraud Detection Handbook</option>
+            </select>
+            <label for="budget">Review budget</label>
+            <select id="budget"></select>
+            <div class="cohort-note">
+              <p class="eyebrow" id="cohort-kind"></p>
+              <p id="cohort-window"></p>
+              <p id="cohort-scope"></p>
+            </div>
+            <a id="benchmark-source" class="text-link" href="#sources">View benchmark report <span aria-hidden="true">↗</span></a>
+          </div>
+
+          <div class="explorer-result">
+            <div class="stats" aria-label="Benchmark and capacity summary">
+              <div><span>Eligible transactions</span><strong id="transaction-count"></strong></div>
+              <div><span>Fraud labels</span><strong id="fraud-count"></strong></div>
+              <div><span>Reviews per policy</span><strong id="review-count"></strong></div>
+            </div>
+            <div class="chart-heading">
+              <h3 id="chart-title">Fraud labels found</h3>
+              <div class="metric-switch" role="group" aria-label="Chart metric">
+                <button type="button" data-metric="captures" aria-pressed="true">Found</button>
+                <button type="button" data-metric="recall" aria-pressed="false">Recall</button>
+                <button type="button" data-metric="precision" aria-pressed="false">Precision</button>
+              </div>
+            </div>
+            <ul class="results-chart" id="results-chart" aria-labelledby="chart-title"></ul>
+            <p class="metric-note" id="metric-note"></p>
+            <p class="sr-only" id="results-update" aria-live="polite"></p>
+            <details>
+              <summary>View results table</summary>
+              <div class="table-scroll" tabindex="0" role="region" aria-label="Benchmark comparison table">
+                <table>
+                  <thead><tr><th scope="col">Ranking policy</th><th scope="col">Reviews</th><th scope="col">Fraud labels found</th><th scope="col">Recall</th><th scope="col">Precision</th></tr></thead>
+                  <tbody id="results-table"></tbody>
+                </table>
+              </div>
+            </details>
+          </div>
+        </div>
+        <noscript><p>The interactive explorer requires JavaScript. At 209 ULB–Worldline reviews, the frozen CatBoost, logistic regression and amount-first rankings found 42, 40 and 1 fraud labels respectively. See the manuscript for more capacities and methods.</p></noscript>
+      </section>
+
+      <section class="section" id="calculator" aria-labelledby="calculator-title">
+        <div class="section-heading">
+          <div><p class="eyebrow">Hypothetical scenario</p><h2 id="calculator-title">Review capacity calculator</h2></div>
+          <p>Estimate the effect of a review limit when the population, fraud rate and recall are assumptions you set.</p>
+        </div>
+        <div class="calculator">
+          <div class="calculator-heading">
+            <h3>Scenario inputs</h3>
+            <button class="reset-button" type="reset" form="calculator-form"><span aria-hidden="true">↺</span> Reset</button>
+          </div>
+          <form id="calculator-form" class="calculator-form">
+            <label for="population">Transactions <input id="population" name="population" type="number" inputmode="numeric" min="1" max="1000000000" step="1" value="100000" required></label>
+            <label for="prevalence">Fraud prevalence (%) <input id="prevalence" name="prevalence" type="number" inputmode="decimal" min="0" max="100" step="any" value="0.5" required></label>
+            <label for="slots">Available review slots <input id="slots" name="slots" type="number" inputmode="numeric" min="0" max="1000000000" step="1" value="500" required></label>
+            <label for="recall">Assumed recall (%) <input id="recall" name="recall" type="number" inputmode="decimal" min="0" max="100" step="any" value="70" required></label>
+            <p id="calculator-error" class="calculator-error" role="status" hidden>Enter a population from 1 to 1 billion, a whole number of review slots from 0 to 1 billion, and percentages from 0 to 100.</p>
+          </form>
+          <figure class="scenario-chart">
+            <figcaption>Estimated fraud outcomes</figcaption>
+            <div id="scenario-visual" class="scenario-visual" role="img" aria-label="350 frauds found and 150 frauds missed out of 500 estimated frauds">
+              <span id="scenario-found" style="width: 70%" aria-hidden="true"></span><span id="scenario-missed" style="width: 30%" aria-hidden="true"></span>
+            </div>
+            <ul class="scenario-legend" aria-label="Outcome colors">
+              <li><span class="legend-mark policy-lead" aria-hidden="true"></span>Found</li>
+              <li><span class="legend-mark policy-reference" aria-hidden="true"></span>Missed</li>
+            </ul>
+          </figure>
+          <div class="calculator-results" aria-live="polite" aria-atomic="true">
+            <div><span>Frauds found</span><strong id="estimated-found">350</strong></div>
+            <div><span>Frauds missed</span><strong id="estimated-missed">150</strong></div>
+            <div><span>False alerts</span><strong id="estimated-false-alerts">150</strong></div>
+            <div><span>Precision</span><strong id="estimated-precision">70.0%</strong></div>
+          </div>
+          <details>
+            <summary>How the estimate is calculated</summary>
+            <p class="calculator-note">The calculator multiplies population by prevalence to estimate the number of frauds, then applies assumed recall. Counts are rounded to whole transactions. Available review slots cap frauds found. The remaining slots are filled with eligible legitimate transactions when available. Precision is the share of used slots containing fraud.</p>
+          </details>
+        </div>
+      </section>
+
+      <section class="section" id="findings" aria-labelledby="findings-title">
+        <div class="section-heading"><div><p class="eyebrow">Research findings</p><h2 id="findings-title">Where performance changed</h2></div></div>
+        <div class="finding-grid">
+          <article class="finding">
+            <p class="eyebrow">Historical synthetic study</p>
+            <h3>A pooled score hid a failed source</h3>
+            <p>The preserved Random Forest missed every fraud label from one historical source at its original threshold. Source-level performance differed across the archived model configurations.</p>
+            <a class="text-link" href="https://github.com/jsibitoye/cc_fraud_detection/blob/main/reports/validation_2026_12_05/historical-source-matrix.md">Source breakdown <span aria-hidden="true">↗</span></a>
+          </article>
+          <article class="finding">
+            <p class="eyebrow">Extended ULB treatment study</p>
+            <h3>Threshold choice changed SMOTE’s gain</h3>
+            <p>The calibrated F1 gain for SMOTE with logistic regression narrowed after validation-based threshold selection. This follow-up reused the public evaluation cohort.</p>
+            <a class="text-link" href="https://github.com/jsibitoye/cc_fraud_detection/blob/main/docs/research/ulb-treatment-protocol.md">Treatment protocol <span aria-hidden="true">↗</span></a>
+          </article>
+          <article class="finding">
+            <p class="eyebrow">Handbook simulation</p>
+            <h3>Detection varied by fraud scenario</h3>
+            <p>At the primary daily budget, Random Forest with history found more fraud labels overall than amount-first ranking. It found fewer terminal-compromise frauds.</p>
+            <a class="text-link" href="https://github.com/jsibitoye/cc_fraud_detection/blob/main/docs/research/handbook-benchmark-protocol.md">Simulation protocol <span aria-hidden="true">↗</span></a>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" id="sources" aria-labelledby="sources-title">
+        <div class="section-heading"><div><p class="eyebrow">Evidence and reproducibility</p><h2 id="sources-title">Sources and methods</h2></div></div>
+        <div class="source-grid">
+          <article class="evidence-scope">
+            <p class="eyebrow">Issuer controls</p>
+            <h3>Public records describe controls in aggregate</h3>
+            <p>The ECB publishes payment and fraud totals by strong authentication status. Banco de México reports authorization and chargeback rates. An equal-capacity comparison with an issuer requires transaction-level review decisions, the eligible population and mature outcomes.</p>
+            <ul>
+              <li><a href="https://data.ecb.europa.eu/data/datasets/pcp/data-information">ECB card payment and fraud statistics <span aria-hidden="true">↗</span></a></li>
+              <li><a href="https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?accion=consultarCuadro&amp;idCuadro=CF621&amp;locale=en&amp;sector=21">Banco de México e-commerce card operations <span aria-hidden="true">↗</span></a></li>
+              <li><a href="https://github.com/jsibitoye/cc_fraud_detection/blob/main/docs/research/public-payment-data.md">Public payment data assessment <span aria-hidden="true">↗</span></a></li>
+            </ul>
+          </article>
+          <ul class="resource-list">
+            <li><a href="https://github.com/jsibitoye/cc_fraud_detection/blob/main/publication_package/revision_consolidated_2026_12_05/card-fraud-research-manuscript.pdf"><strong>Consolidated manuscript PDF</strong><span>Full study, methods and references.</span><b aria-hidden="true">↗</b></a></li>
+            <li><a href="https://github.com/jsibitoye/cc_fraud_detection/tree/main/publication_package/revision_2026_12_05"><strong>Research drafts</strong><span>Historical results and external benchmarking manuscripts.</span><b aria-hidden="true">↗</b></a></li>
+            <li><a href="https://github.com/jsibitoye/cc_fraud_detection/blob/main/docs/research/reproduction.md"><strong>Reproduction guide</strong><span>Dataset access, chronological splits and aggregate checks.</span><b aria-hidden="true">↗</b></a></li>
+            <li><a href="https://github.com/jsibitoye/cc_fraud_detection/blob/main/docs/research/model-cards.md"><strong>Model cards</strong><span>Model inputs, evaluation scope and limitations.</span><b aria-hidden="true">↗</b></a></li>
+            <li><a href="https://github.com/jsibitoye/cc_fraud_detection/blob/main/reviewer_app/README.md"><strong>Local reviewer setup</strong><span>Run the investigation workbench with authorized data and artifacts.</span><b aria-hidden="true">↗</b></a></li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="shell footer-inner">
+        <span>Fraud Intelligence Research Lab</span>
+        <span>Benchmark results · December 2026</span>
+        <a class="release-revision" href="https://github.com/jsibitoye/cc_fraud_detection/commit/RELEASE_REVISION">Release <code>RELEASE_REVISION</code> <span aria-hidden="true">↗</span></a>
+      </div>
+    </footer>
+  </body>
+</html>

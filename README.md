@@ -2,6 +2,7 @@
 
 This project studies how threshold selection, source dependence and investigator capacity affect card fraud detection. It includes historical synthetic experiments, a frozen ULB–Worldline benchmark, an independent Fraud Detection Handbook simulation, and a local review workbench.
 
+- [Fraud Intelligence Research Lab dashboard](dashboard/README.md)
 - [Manuscripts and revision history](publication_package/README_publication_package.md)
 - [Reproduction and scoring](docs/research/reproduction.md)
 - [ULB–Worldline benchmark](reports/independent_ulb_2026_12_05/evaluation.md)
