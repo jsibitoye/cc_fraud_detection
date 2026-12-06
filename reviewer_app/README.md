@@ -2,6 +2,8 @@
 
 The workbench supports local investigation of the original ULB / Worldline benchmark. It uses FastAPI, PostgreSQL and React with a static Vite build served from the same loopback origin. PostgreSQL stores the authorized release receipt, frozen scores, queue ranks, structured decisions and audit events. The investigation view reads the original final partition and never runs a training job.
 
+For a neutral evaluation brief, release references and exact artifact preflight, start with the [independent evaluation guide](../docs/research/independent-review.md). The public static dashboard does not provide this local model or its artifacts. Verify authorization and use a clean, isolated reviewer environment; do not consider installation or independent verification complete until the tests actually execute.
+
 ## Install and run
 
 Use the project checkout, CPython 3.11.9 for Windows AMD64, Node.js 24.14.0, npm and a local Linux-container Docker engine. The Python lock files pin the exact compatible wheel hashes. The frontend is installed from the npm lockfile. Docker Compose pins the PostgreSQL 17.12 image digest and gives the application a database owner role without PostgreSQL superuser permissions.

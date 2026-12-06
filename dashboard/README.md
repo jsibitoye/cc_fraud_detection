@@ -2,6 +2,8 @@
 
 The public dashboard displays recorded benchmark results and a separate hypothetical workload calculator. The original ULB–Worldline benchmark uses anonymized payments. The Fraud Detection Handbook cohort uses independent simulated data. Both compare methods using equal investigator capacity on each cohort.
 
+The [independent evaluation guide](../docs/research/independent-review.md) links the corrected manuscript, benchmark methods and authorized local workbench. The dashboard references the corrected manuscript and guide at its release commit; the benchmark artifacts remain pinned to the original evidence revision.
+
 ## Run locally
 
 From this directory, use Node.js and npm to validate the compact evidence and build the static assets. Run the server command with Python 3, then open http://127.0.0.1:8070.

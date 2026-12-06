@@ -2,8 +2,11 @@
 
 ## December 2026 revisions
 
-- [Consolidated manuscript PDF](revision_consolidated_2026_12_05/card-fraud-research-manuscript.pdf)
-- [Consolidated manuscript source and figures](revision_consolidated_2026_12_05/)
+- [Review-edition manuscript PDF](revision_consolidated_2026_12_05/card-fraud-research-review-edition.pdf) — author attribution, clarified abstract and clickable evidence links.
+- [Review-edition manuscript source](revision_consolidated_2026_12_05/manuscript-review.md)
+- [Review-edition verification record](revision_consolidated_2026_12_05/review-edition-verification.md)
+- [Original consolidated manuscript PDF](revision_consolidated_2026_12_05/card-fraud-research-manuscript.pdf) — preserved earlier version.
+- [Original consolidated manuscript source and figures](revision_consolidated_2026_12_05/)
 - [Historical results and limitations](revision_2026_12_05/historical_results_and_limitations.md)
 - [Source dependence and external benchmark](revision_2026_12_05/source_dependence_and_external_benchmark.md)
 

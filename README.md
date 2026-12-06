@@ -3,12 +3,15 @@
 This project studies how threshold selection, source dependence and investigator capacity affect card fraud detection. It includes historical synthetic experiments, a frozen ULB–Worldline benchmark, an independent Fraud Detection Handbook simulation, and a local review workbench.
 
 - [Fraud Intelligence Research Lab dashboard](dashboard/README.md)
+- [Independent evaluation: start here](docs/research/independent-review.md)
 - [Manuscripts and revision history](publication_package/README_publication_package.md)
 - [Reproduction and scoring](docs/research/reproduction.md)
 - [ULB–Worldline benchmark](reports/independent_ulb_2026_12_05/evaluation.md)
 - [Fraud Detection Handbook simulation](reports/handbook_2026_12_05/evaluation.md)
 - [Actual issuer-control comparison requirements](docs/research/issuer-control-comparison.md)
 - [Local reviewer workbench](reviewer_app/README.md)
+
+The researcher, Joshua Seyi Ibitoye, reports starting the project in 2021. This is an author-reported start date; the preserved June 2026 baseline and December 2026 experiments and release retain their actual dates.
 
 The two public benchmark comparisons use research baselines under fixed review capacity. An actual issuer-control comparison requires aligned control decisions and mature outcomes. The local workbench requires separately authorized model artifacts and data.
 

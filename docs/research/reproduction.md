@@ -1,5 +1,7 @@
 # Fraud research reproduction
 
+Start with the [independent evaluation guide](independent-review.md) to select the appropriate assessment scope and access requirements.
+
 ## Results and materials
 
 | Result | Inputs | Reproduction |
@@ -10,6 +12,8 @@
 | Historical data and feature lineage | Authorized preserved merge, original sources, generator revisions, and canonical feature versions | [Data card](provenance-v1/data-card.md) · [Feature register](provenance-v1/feature-provenance-register.md) |
 | Fresh-environment registry and scoring | Hash-pinned Windows CPython 3.11.9 wheels and a project-generated software fixture | [Installation and scoring command](local-model-scoring.md) |
 | Independent ULB–Worldline methodology benchmark | Publicly available release under its published terms, a separately frozen policy, and the archived aggregate evidence | [Independent benchmark results and commands](../../reports/independent_ulb_2026_12_05/evaluation.md) |
+| Extended ULB treatment study | Reacquired licensed ULB data, exposed chronological cohort, matched experiment protocol | [Treatment study](../../reports/ulb_consolidated_2026_12_05/treatment-study.md) |
+| Independent Handbook simulation | Regenerated licensed simulator inputs, frozen chronology and capacity protocol | [Handbook evaluation and commands](../../reports/handbook_2026_12_05/evaluation.md) |
 | Matched real issuer comparison | Complete aligned issuer admissions and mature fraud outcomes under the data holder’s approval | [Data availability and comparison method](issuer-control-comparison.md) |
 
 Use a clean Git checkout and record `git rev-parse HEAD`, Python and package versions with any reproduction. The commands are intended to run from the repository root. Historical source rows, saved row-level predictions, models, and fitted preprocessing state require the access recorded for the corresponding source. Public ULB release acquisition and license details are in its benchmark report.
