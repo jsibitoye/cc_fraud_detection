@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node --test checks/*.test.mjs",
+    "test:browser": "node checks/browser.mjs",
     "build": "node scripts/build.mjs",
     "evidence:sync": "node scripts/extract-evidence.mjs",
     "evidence:check": "node scripts/extract-evidence.mjs --check"

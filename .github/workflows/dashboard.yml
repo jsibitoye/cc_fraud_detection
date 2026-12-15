@@ -1,0 +1,50 @@
+name: Research dashboard
+on:
+  pull_request:
+    paths:
+      - 'dashboard/**'
+      - 'reports/handbook_2026_12_05/benchmark-result.json'
+      - 'reports/independent_ulb_2026_12_05/benchmark-result.json'
+      - 'reviewer_app/web/package*.json'
+      - '.github/workflows/dashboard.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'dashboard/**'
+      - 'reports/handbook_2026_12_05/benchmark-result.json'
+      - 'reports/independent_ulb_2026_12_05/benchmark-result.json'
+      - 'reviewer_app/web/package*.json'
+      - '.github/workflows/dashboard.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            dashboard
+            reviewer_app/web
+            reports/handbook_2026_12_05
+            reports/independent_ulb_2026_12_05
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.14.0'
+          package-manager-cache: false
+      - name: Reconcile aggregate reports, test edge cases and build the site
+        working-directory: dashboard
+        run: |
+          npm run evidence:check
+          npm test
+          npm run build
+      - name: Install the existing locked browser test dependency
+        working-directory: reviewer_app/web
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Test static output on desktop and mobile widths in Chrome
+        working-directory: dashboard
+        run: npm run test:browser

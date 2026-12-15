@@ -1,9 +1,8 @@
 import { readFile, writeFile } from 'node:fs/promises';
 
-const repo = new URL('../../', import.meta.url);
-const readJson = async (path) => JSON.parse(await readFile(new URL(path, repo), 'utf8'));
-const { metrics: ulb, primary_budget_bps: primaryBudget } = await readJson('reports/independent_ulb_2026_12_05/benchmark-result.json');
-const handbook = await readJson('reports/handbook_2026_12_05/benchmark-result.json');
+import { readReports } from './evidence-integrity.mjs';
+
+const [{ metrics: ulb, primary_budget_bps: primaryBudget }, handbook] = await readReports();
 const [firstDay, lastDay] = handbook.final_days;
 
 const handbookPolicies = ['forest-e', 'xgboost-e', 'catboost-e', 'amount_first', 'logistic-b', 'logistic-e'];
