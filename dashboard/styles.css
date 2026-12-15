@@ -17,3 +17,20 @@
 
 /* Touch range styling, with visible native focus and keyboard support. */
 input[type=range]{appearance:none;background:transparent}input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:6px;background:var(--strong)}input[type=range]::-webkit-slider-thumb{appearance:none;width:20px;height:20px;margin-top:-7px;background:var(--action);border:2px solid var(--panel);border-radius:50%;box-shadow:0 0 0 1px var(--accent)}input[type=range]::-moz-range-track{height:6px;border-radius:6px;background:var(--strong)}input[type=range]::-moz-range-thumb{width:18px;height:18px;background:var(--action);border:2px solid var(--panel);border-radius:50%;box-shadow:0 0 0 1px var(--accent)}
+
+/* Adjacent measured budgets share the selected cohort. */
+.capacity{padding:clamp(16px,3vw,28px);margin-top:18px;border:1px solid var(--line);border-radius:18px;background:var(--panel)}
+.capacity-head{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between}
+.capacity h3{font-size:clamp(22px,2.4vw,28px);font-weight:620;letter-spacing:-.035em;margin-top:4px}
+.policy-picker{display:grid;gap:5px;min-width:0;max-width:100%;font-size:13px;color:var(--muted)}
+.policy-picker select{font:inherit;font-weight:600;min-height:44px;max-width:100%;min-width:0;padding:8px 12px;color:var(--text);background:var(--input);border:1px solid var(--strong);border-radius:9px;cursor:pointer}
+.capacity-note{font-size:14px;margin-top:14px;color:var(--muted);line-height:1.65}
+#capacity-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,268px),1fr));padding:0;list-style:none;gap:14px;margin:18px 0}
+#capacity-steps li{padding:18px;background:var(--input);border:1px solid var(--line);border-radius:12px}
+#capacity-steps h4{font-weight:640;letter-spacing:-.02em;font-size:16px;margin:0 0 4px}
+#capacity-steps p{color:var(--muted);font-size:13px}
+#capacity-steps dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:baseline;padding-top:14px;border-top:1px solid var(--line);margin:14px 0 0}
+#capacity-steps dt{font-size:14px;color:var(--muted)}
+#capacity-steps dd{font:600 16px/1.4 var(--mono);text-align:right;margin:0}
+#capacity-steps dt:nth-of-type(2),#capacity-steps dd:nth-of-type(2){color:var(--accent);font-weight:650}
+@media(max-width:460px){.policy-picker{width:100%}#capacity-steps li{padding:14px}}
