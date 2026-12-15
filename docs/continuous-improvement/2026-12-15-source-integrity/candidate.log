@@ -1,0 +1,14 @@
+test_development_does_not_materialize_final_or_unmatured_labels (test_ulb_benchmark.UlbBenchmarkTests.test_development_does_not_materialize_final_or_unmatured_labels) ... ok
+test_edit_during_copy_is_rejected_after_source_is_restored (test_ulb_benchmark.UlbBenchmarkTests.test_edit_during_copy_is_rejected_after_source_is_restored) ... ok
+test_failed_verification_and_parsing_release_snapshot (test_ulb_benchmark.UlbBenchmarkTests.test_failed_verification_and_parsing_release_snapshot) ... ok
+test_labels_are_parsed_from_the_verified_bytes (test_ulb_benchmark.UlbBenchmarkTests.test_labels_are_parsed_from_the_verified_bytes) ... ok
+test_predictors_are_parsed_from_the_verified_bytes (test_ulb_benchmark.UlbBenchmarkTests.test_predictors_are_parsed_from_the_verified_bytes) ... ok
+test_snapshot_is_private_and_released_when_caller_finishes (test_ulb_benchmark.UlbBenchmarkTests.test_snapshot_is_private_and_released_when_caller_finishes) ... ok
+test_ties_and_exact_repetitions_are_handled_without_label_information (test_ulb_benchmark.UlbBenchmarkTests.test_ties_and_exact_repetitions_are_handled_without_label_information) ... ok
+test_unsorted_csv_keeps_stable_physical_row_identity_and_aligned_labels (test_ulb_benchmark.UlbBenchmarkTests.test_unsorted_csv_keeps_stable_physical_row_identity_and_aligned_labels) ... ok
+test_wrong_release_hash_and_invalid_schemas_are_rejected (test_ulb_benchmark.UlbBenchmarkTests.test_wrong_release_hash_and_invalid_schemas_are_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.146s
+
+OK

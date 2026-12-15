@@ -1,0 +1,63 @@
+name: ULB source integrity
+
+on:
+  pull_request:
+    paths:
+      - 'research_pipeline/ulb_benchmark.py'
+      - 'tests/test_ulb_benchmark.py'
+      - 'scripts/verify_ulb_snapshot_regression.py'
+      - '.github/workflows/ulb-source-integrity.yml'
+  push:
+    branches:
+      - main
+      - 'work/continuous-improvement-*'
+    paths:
+      - 'research_pipeline/ulb_benchmark.py'
+      - 'tests/test_ulb_benchmark.py'
+      - 'scripts/verify_ulb_snapshot_regression.py'
+      - '.github/workflows/ulb-source-integrity.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulb-source-integrity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verified-source:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: |
+            research_pipeline
+            scripts
+            tests
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Install the pinned reader dependencies
+        run: python -m pip install 'numpy==2.4.6' 'pandas==3.0.3'
+      - name: Record the runtime
+        run: python -c 'import sys, numpy, pandas; print(sys.version); print("numpy", numpy.__version__); print("pandas", pandas.__version__)'
+      - name: Reproduce the original predictor and label races
+        run: |
+          git show da200ec06af04ffe4370fff34db1bba4c1b3b7fd:research_pipeline/ulb_benchmark.py > "$RUNNER_TEMP/ulb-before.py"
+          python -B -m scripts.verify_ulb_snapshot_regression "$RUNNER_TEMP/ulb-before.py"
+      - name: Verify snapshot integrity and existing cohort contracts
+        run: python -B -m unittest discover -s tests -p test_ulb_benchmark.py -v

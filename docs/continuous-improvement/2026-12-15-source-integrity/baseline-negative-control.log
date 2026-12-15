@@ -1,0 +1,26 @@
+Baseline negative-control output (both verified-byte assertions must fail):
+test_predictors_are_parsed_from_the_verified_bytes (ulb_snapshot_regression_tests.UlbBenchmarkTests.test_predictors_are_parsed_from_the_verified_bytes) ... FAIL
+test_labels_are_parsed_from_the_verified_bytes (ulb_snapshot_regression_tests.UlbBenchmarkTests.test_labels_are_parsed_from_the_verified_bytes) ... FAIL
+
+======================================================================
+FAIL: test_predictors_are_parsed_from_the_verified_bytes (ulb_snapshot_regression_tests.UlbBenchmarkTests.test_predictors_are_parsed_from_the_verified_bytes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_three/tests/test_ulb_benchmark.py", line 100, in test_predictors_are_parsed_from_the_verified_bytes
+    self.assertEqual(cohort.final_features().loc[102, "V1"], 102,
+AssertionError: np.float64(902.0) != 102 : A predictor read must use the verified snapshot
+
+======================================================================
+FAIL: test_labels_are_parsed_from_the_verified_bytes (ulb_snapshot_regression_tests.UlbBenchmarkTests.test_labels_are_parsed_from_the_verified_bytes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_three/tests/test_ulb_benchmark.py", line 115, in test_labels_are_parsed_from_the_verified_bytes
+    self.assertEqual(labels.loc[102], 0, "A label read must use the verified snapshot")
+AssertionError: np.int8(1) != 0 : A label read must use the verified snapshot
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.037s
+
+FAILED (failures=2)
+
+Baseline negative control reproduced both expected source-integrity failures.

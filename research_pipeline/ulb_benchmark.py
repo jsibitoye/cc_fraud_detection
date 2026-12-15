@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import re
+import shutil
+from tempfile import TemporaryFile
 
 import numpy as np
 import pandas as pd
@@ -35,7 +37,12 @@ def _verified_source(path: Path, expected_sha256: str):
         raise ValueError("A trusted SHA-256 digest is required for the source CSV")
     if not path.is_file():
         raise ValueError("The benchmark source must be a local regular file")
-    with path.open("rb") as stream:
+    # Hash and parse the same private snapshot. Rewinding the original handle
+    # would allow an in-place source edit to change already-verified bytes.
+    with TemporaryFile(mode="w+b", prefix="ulb-verified-") as stream:
+        with path.open("rb") as source:
+            shutil.copyfileobj(source, stream, length=1024 * 1024)
+        stream.seek(0)
         if hashlib.file_digest(stream, "sha256").hexdigest() != expected_sha256.lower():
             raise ValueError("Source CSV SHA-256 differs from the declared release")
         stream.seek(0)
