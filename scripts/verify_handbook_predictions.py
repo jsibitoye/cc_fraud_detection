@@ -1,20 +1,33 @@
 """Recalculate selected Handbook results from authorized frozen predictions without model loading."""
 
 import argparse
+import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
 
 import numpy as np
 
-from research_pipeline.handbook_data import verified_bytes
+from research_pipeline.handbook_data import SNAPSHOT_LIMIT, verified_bytes
 from research_pipeline.handbook_metrics import confusion, daily_mask, rank_order, threshold_mask
 
 
-def verify(predictions: Path, report: Path, freeze: Path) -> dict:
-    results = json.loads(report.read_text(encoding="utf-8"))
+def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None) -> dict:
+    # A supplied digest must come from a separately trusted evidence record.
+    # Read, hash and parse the same bounded bytes, not the mutable path twice.
+    with report.open("rb") as stream:
+        snapshot = stream.read(SNAPSHOT_LIMIT + 1)
+    if len(snapshot) > SNAPSHOT_LIMIT:
+        raise ValueError("Handbook report exceeds the snapshot limit")
+    actual_report_sha256 = hashlib.sha256(snapshot).hexdigest()
+    if report_sha256 is not None and report_sha256 != actual_report_sha256:
+        raise ValueError("Report differs from the separately supplied evidence digest")
+    results = json.loads(snapshot.decode("utf-8"))
     mismatch = "Predictions or policy manifest differ from the committed evidence digest"
     frozen = json.loads(verified_bytes(freeze, results["freeze_sha256"], mismatch).decode("utf-8"))
+    expected_arms = set(frozen["benchmarks"]) | {"amount_first", "relative_amount_first"}
+    if set(results["arms"]) != expected_arms:
+        raise ValueError("Report arms differ from the frozen benchmark and ranking baselines")
     with (BytesIO(verified_bytes(predictions, results["private_prediction_sha256"], mismatch)) as stream,
           np.load(stream, allow_pickle=False) as records):
         row_ids, days, labels = (records[name] for name in ("row_ids", "days", "labels"))
@@ -47,7 +60,8 @@ def verify(predictions: Path, report: Path, freeze: Path) -> dict:
                     comparisons += 1
             outcomes[name] = arm["daily_capacity"]["50"]["tp"]
     return {"verified_comparisons": comparisons, "final_rows": n, "final_fraud_labels": int(labels.sum()),
-            "fraud_found_at_daily_50": outcomes}
+            "fraud_found_at_daily_50": outcomes, "report_sha256": actual_report_sha256,
+            "report_digest_matched": report_sha256 is not None}
 
 
 if __name__ == "__main__":
@@ -55,5 +69,6 @@ if __name__ == "__main__":
     parser.add_argument("--predictions", required=True, type=Path)
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--freeze", required=True, type=Path)
+    parser.add_argument("--report-sha256", help="SHA-256 from a separately trusted report record; omit for unanchored replay")
     args = parser.parse_args()
-    print(json.dumps(verify(args.predictions, args.report, args.freeze), indent=2))
+    print(json.dumps(verify(args.predictions, args.report, args.freeze, report_sha256=args.report_sha256), indent=2))
