@@ -3,8 +3,22 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": "24.14.0" },
-  "scripts": { "build": "vite build", "test:e2e": "playwright test" },
-  "dependencies": { "react": "19.3.1", "react-dom": "19.3.1" },
-  "devDependencies": { "@playwright/test": "1.65.2", "vite": "8.4.1" }
+  "engines": {
+    "node": "24.14.0"
+  },
+  "scripts": {
+    "build": "vite build",
+    "test:e2e": "playwright test",
+    "pretest:ui": "vite build",
+    "test:ui": "node --test checks/case-lifecycle.test.mjs"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "jsdom": "29.1.1",
+    "vite": "8.4.1"
+  }
 }

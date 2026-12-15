@@ -121,6 +121,8 @@ function Queue({ active, onChange }) {
   const [caseLoading, setCaseLoading] = useState(false);
   const focusRef = useRef(null);
   const requestSerial = useRef(0);
+  const caseSelection = useRef(0);
+  useEffect(() => () => { caseSelection.current += 1; requestSerial.current += 1; }, []);
   useEffect(() => {
     if (!active) return;
     const query = new URLSearchParams({ state, offset: String(page * 25) });
@@ -132,20 +134,37 @@ function Queue({ active, onChange }) {
       .catch(error => { if (mounted) { setError(error.message); setCasesBusy(false); } });
     return () => { mounted = false; };
   }, [active, state, page, revision, window]);
-  async function show(rowId) {
+  async function loadCase(rowId, selectionId) {
     const serial = ++requestSerial.current;
     setCaseLoading(true);
     setError('');
     try {
       const result = await api(`/api/cases/${rowId}`);
-      if (serial === requestSerial.current) setCurrent(result);
+      if (serial === requestSerial.current) setCurrent({ data: result, selectionId });
     } catch (error) { if (serial === requestSerial.current) setError(error.message); }
     finally { if (serial === requestSerial.current) setCaseLoading(false); }
+  }
+  function show(rowId) {
+    return loadCase(rowId, ++caseSelection.current);
+  }
+  function closeCase() {
+    caseSelection.current += 1;
+    requestSerial.current += 1;
+    setCurrent(null);
+    setCaseLoading(false);
+  }
+  async function reviewSaved(rowId, selectionId) {
+    // A committed review still updates the queue. Only its original case
+    // selection may refresh the panel, even if another selection has the same row.
+    setRevision(value => value + 1);
+    if (selectionId === caseSelection.current) await loadCase(rowId, selectionId);
+    onChange();
   }
   useEffect(() => { if (current) focusRef.current?.focus(); }, [current]);
   if (!active) return <Panel title="Review queue"><p>Import the authorized ULB release to open its ranked investigation queue.</p></Panel>;
   return <><div className="page-heading"><div><h1>Review queue</h1><p>Frozen hourly capacity · Each window is sorted by score, elapsed time and source row ID.</p></div></div>
-    {current && <CaseDetail data={current} focusRef={focusRef} onClose={() => setCurrent(null)} onSave={async rowId => { setRevision(v => v + 1); await show(rowId); onChange(); }} />}
+    {current && <CaseDetail key={current.selectionId} data={current.data} focusRef={focusRef} onClose={closeCase}
+      onSave={rowId => reviewSaved(rowId, current.selectionId)} />}
     <Panel title="Eligible cases" extra={<Status>{num(list?.matched)} cases</Status>}>
       <div className="filters"><label>Review status<select value={state} onChange={e => { setState(e.target.value); setPage(0); }}><option value="pending">Pending review</option><option value="all">All selected</option><option value="completed">Completed</option></select></label>
       <label>Elapsed hour<select value={window} onChange={e => { setWindow(e.target.value); setPage(0); }}><option value="">All review hours</option>{list?.windows.map(win => <option key={win.review_window} value={win.review_window}>Hour {win.review_window} · {win.capacity} slots</option>)}</select></label></div>

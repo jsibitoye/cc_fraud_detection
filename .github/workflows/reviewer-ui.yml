@@ -1,0 +1,42 @@
+name: Reviewer UI
+
+on:
+  pull_request:
+    paths:
+      - 'reviewer_app/web/**'
+      - '.github/workflows/reviewer-ui.yml'
+  push:
+    branches:
+      - main
+      - 'work/continuous-improvement-*'
+    paths:
+      - 'reviewer_app/web/**'
+      - '.github/workflows/reviewer-ui.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reviewer-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  case-selection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: reviewer_app/web
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: reviewer_app/web
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.14.0'
+          package-manager-cache: false
+      - name: Install locked UI dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the interface and verify case selection
+        run: npm run test:ui

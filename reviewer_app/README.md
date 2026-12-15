@@ -56,6 +56,24 @@ The `Reviewer storage` GitHub Actions workflow supplies PostgreSQL 17.12. It
 first requires the concurrency test to detect the original export defect from
 the recorded baseline, then runs the corrected storage tests.
 
+### Case selection without model artifacts
+
+From `reviewer_app/web`, run:
+
+```text
+npm ci --ignore-scripts --no-audit --no-fund
+npm run test:ui
+```
+
+The command builds the actual interface and runs nine DOM regressions with
+synthetic API responses. They exercise delayed case reads and review writes,
+closing and reopening cases, per-case status, normal revision updates, and
+queue refresh after a saved review. A completed write updates the queue without
+reopening a closed case or replacing a newer selection. These checks use jsdom
+and do not require a server, database, model, CSV, or access keys. They verify
+interaction state; the separate browser workflow below verifies the running
+application. The `Reviewer UI` workflow runs these checks with Node.js 24.14.0.
+
 ### Scoring and browser workflow
 
 ```powershell
