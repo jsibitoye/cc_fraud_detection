@@ -7,7 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .scoring import DATASET_ID
+from .dataset import DATASET_ID
 
 
 SCHEMA = """
@@ -189,12 +189,22 @@ class ReviewStore:
     def export(self, actor):
         with self._connect() as connection:
             evidence = self._scope(connection)["evidence"]
-            counts = connection.execute("""SELECT verdict, count(*) AS cases FROM (
-                SELECT DISTINCT ON (row_id) row_id, verdict FROM reviews WHERE dataset_id=%s ORDER BY row_id, revision DESC
-                ) latest GROUP BY verdict ORDER BY verdict""", (DATASET_ID,)).fetchall()
-            total = connection.execute("SELECT count(*) AS n FROM reviews WHERE dataset_id=%s", (DATASET_ID,)).fetchone()["n"]
+            # READ COMMITTED can observe a new review between two SELECTs.
+            # Compute both aggregates in one statement so the exported counts
+            # describe one snapshot, while the scope lock still protects access.
+            summary = connection.execute("""WITH visible_reviews AS (
+                    SELECT row_id, revision, verdict FROM reviews WHERE dataset_id=%s
+                ), latest AS (
+                    SELECT DISTINCT ON (row_id) row_id, verdict FROM visible_reviews
+                    ORDER BY row_id, revision DESC
+                ), counts AS (
+                    SELECT verdict, count(*) AS cases FROM latest GROUP BY verdict
+                )
+                SELECT coalesce((SELECT jsonb_agg(to_jsonb(counts) ORDER BY verdict) FROM counts),
+                                '[]'::jsonb) AS current_dispositions,
+                       (SELECT count(*) FROM visible_reviews) AS decision_events""", (DATASET_ID,)).fetchone()
             out = {"schema": "reviewer-aggregate-export-v1", "research_evidence": evidence,
-                   "human_review_summary": {"current_dispositions": counts, "decision_events": total}}
+                   "human_review_summary": summary}
             digest = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
             self._audit(connection, actor, "export", {"content_sha256": digest})
             return {"content_sha256": digest, "assessment": out}
