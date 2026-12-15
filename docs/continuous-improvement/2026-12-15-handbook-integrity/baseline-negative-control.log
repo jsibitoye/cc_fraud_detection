@@ -1,0 +1,61 @@
+Baseline 5024f71ae5f01efa258f87eb3ed613b56696e813 must fail exactly five verified-input assertions.
+test_development_label_change_before_freeze (test_handbook_integrity.HandbookIntegrityTests.test_development_label_change_before_freeze) ... FAIL
+test_policy_replacement (test_handbook_integrity.HandbookIntegrityTests.test_policy_replacement) ... evaluation_sha256 27df080238d5f29e858b2fff36542b174021057b0091b02a5df321a23c426ddb
+FAIL
+test_predictors_and_audit_use_original_source_after_replacement (test_handbook_integrity.HandbookIntegrityTests.test_predictors_and_audit_use_original_source_after_replacement) ... evaluation_sha256 05268dbceeb17393c6e7e52f297016a0ef43412aaf1c26f80a7dbe200b80ec21
+FAIL
+test_score_replacement (test_handbook_integrity.HandbookIntegrityTests.test_score_replacement) ... evaluation_sha256 69a490e842b44a5d3c39bffc93d3068e7ae1e6c196de711ac4d3990eec278063
+FAIL
+test_transient_final_label_change_preserves_original_audit (test_handbook_integrity.HandbookIntegrityTests.test_transient_final_label_change_preserves_original_audit) ... evaluation_sha256 6b4867958d2c16031a929f221e7500ad185475031bcd7839a4b4be4aaa2d402c
+FAIL
+
+======================================================================
+FAIL: test_development_label_change_before_freeze (test_handbook_integrity.HandbookIntegrityTests.test_development_label_change_before_freeze)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 114, in test_development_label_change_before_freeze
+    runner.freeze(self.source, self.source_sha, self.root, None)
+  File "/tmp/tmpyynsbe6q/scripts/handbook_benchmark.py", line 247, in freeze
+    labels = read_outcomes(source, nrows=int(np.searchsorted(frame["TX_TIME_DAYS"], 140)))["TX_FRAUD"].to_numpy()
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 109, in read
+    self.assertEqual(labels.loc[2, "TX_FRAUD"], 0, "development label changed")
+AssertionError: np.int64(1) != 0 : development label changed
+
+======================================================================
+FAIL: test_policy_replacement (test_handbook_integrity.HandbookIntegrityTests.test_policy_replacement)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 168, in test_policy_replacement
+    self.assertEqual(alerts, int((self.scores >= 0.5).sum()), "policy changed")
+AssertionError: 0 != 22 : policy changed
+
+======================================================================
+FAIL: test_predictors_and_audit_use_original_source_after_replacement (test_handbook_integrity.HandbookIntegrityTests.test_predictors_and_audit_use_original_source_after_replacement)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 148, in test_predictors_and_audit_use_original_source_after_replacement
+    self.assertEqual(records["amount_first"][0], 141.0, "predictor changed")
+AssertionError: np.float64(999.0) != 141.0 : predictor changed
+
+======================================================================
+FAIL: test_score_replacement (test_handbook_integrity.HandbookIntegrityTests.test_score_replacement)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 159, in test_score_replacement
+    self.assertEqual(records["logistic-a"][0], 0.1, "score changed")
+AssertionError: np.float64(0.9) != 0.1 : score changed
+
+======================================================================
+FAIL: test_transient_final_label_change_preserves_original_audit (test_handbook_integrity.HandbookIntegrityTests.test_transient_final_label_change_preserves_original_audit)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 138, in test_transient_final_label_change_preserves_original_audit
+    self.assertEqual(report["final_fraud_labels"], 21, "final label count changed under original digest")
+AssertionError: 22 != 21 : final label count changed under original digest
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.472s
+
+FAILED (failures=5)
+Observed all five expected assertion failures on the original implementation.

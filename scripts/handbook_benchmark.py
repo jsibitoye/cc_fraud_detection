@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 from importlib.metadata import version
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -222,15 +223,14 @@ def fit_cell(cell, selected_parameter, output, features, labels, roles, fit_indi
 
 
 def _experiment_context(source, expected_sha):
-    from research_pipeline.handbook_data import sha256
+    from research_pipeline.handbook_data import sha256, verified_bytes
 
-    digest = sha256(source)
-    if digest != expected_sha:
-        raise ValueError("Source does not match the explicitly approved byte digest")
-    return {"source_sha256": digest, "source_bytes": source.stat().st_size,
-            "protocol_sha256": sha256(PROTOCOL), "code_sha256": {path: sha256(ROOT / path) for path in IMPLEMENTATION},
-            "code_base_revision": os.environ["HANDBOOK_RUN_SOURCE_REVISION"],
-            "python": platform.python_version(), "dependencies": {name: version(name) for name in FIT_DEPENDENCIES}}
+    snapshot = verified_bytes(source, expected_sha, "Source does not match the explicitly approved byte digest")
+    context = {"source_sha256": expected_sha, "source_bytes": len(snapshot),
+               "protocol_sha256": sha256(PROTOCOL), "code_sha256": {path: sha256(ROOT / path) for path in IMPLEMENTATION},
+               "code_base_revision": os.environ["HANDBOOK_RUN_SOURCE_REVISION"],
+               "python": platform.python_version(), "dependencies": {name: version(name) for name in FIT_DEPENDENCIES}}
+    return context, snapshot
 
 
 def freeze(source, expected_sha, output, kernel):
@@ -239,12 +239,13 @@ def freeze(source, expected_sha, output, kernel):
     from research_pipeline.handbook_data import (FIT_SEEDS, ROLE_RANGES, build_features, read_outcomes,
                                                  read_predictors, sample_fit, sha256, split_roles)
 
-    context = _experiment_context(source, expected_sha)
+    context, snapshot = _experiment_context(source, expected_sha)
     write_json(output / "protocol-receipt.json", {**context, "started_utc": timestamp(), "role_days": ROLE_RANGES})
-    frame = read_predictors(source)
+    frame = read_predictors(snapshot)
     roles, duplicates = split_roles(frame)
     fit_rows = {seed: sample_fit(roles["fit"], seed) for seed in FIT_SEEDS}
-    labels = read_outcomes(source, nrows=int(np.searchsorted(frame["TX_TIME_DAYS"], 140)))["TX_FRAUD"].to_numpy()
+    labels = read_outcomes(snapshot, nrows=int(np.searchsorted(frame["TX_TIME_DAYS"], 140)))["TX_FRAUD"].to_numpy()
+    del snapshot
     if len(labels) > roles["final"][0]:
         raise RuntimeError("Development labels must end before all final rows")
     features = build_features(frame)
@@ -289,22 +290,22 @@ def freeze(source, expected_sha, output, kernel):
 
 def evaluate(source, expected_sha, output, expected_freeze, kernel):
     import numpy as np
-    from research_pipeline.handbook_data import audit, build_features, read_outcomes, read_predictors, sha256, split_roles
+    from research_pipeline.handbook_data import (
+        audit, build_features, read_outcomes, read_predictors, sha256, split_roles, verified_bytes,
+    )
     from research_pipeline.handbook_metrics import CAPACITIES, evaluate_arm, paired_intervals, random_expectation
 
-    freeze_path = output / "freeze.json"
-    if sha256(freeze_path) != expected_freeze:
-        raise ValueError("The evaluation needs the verified, exact freeze digest")
-    manifest = json.loads(freeze_path.read_text(encoding="utf-8"))
-    context = _experiment_context(source, expected_sha)
-    for key in ("source_sha256", "protocol_sha256", "code_sha256", "python", "dependencies"):
+    manifest = json.loads(verified_bytes(output / "freeze.json", expected_freeze,
+                                         "The evaluation needs the verified, exact freeze digest").decode("utf-8"))
+    context, snapshot = _experiment_context(source, expected_sha)
+    for key in ("source_sha256", "source_bytes", "protocol_sha256", "code_sha256", "python", "dependencies"):
         if manifest[key] != context[key]:
             raise ValueError(f"{key} changed after the freeze")
-    if sha256(output / "split-assignment.npz") != manifest["split_sha256"]:
-        raise ValueError("Frozen split artifact changed")
-    frame = read_predictors(source)
+    frame = read_predictors(snapshot)
     roles, duplicates = split_roles(frame)
-    with np.load(output / "split-assignment.npz", allow_pickle=False) as frozen:
+    split = output / "split-assignment.npz"
+    with (BytesIO(verified_bytes(split, manifest["split_sha256"], "Frozen split artifact changed")) as stream,
+          np.load(stream, allow_pickle=False) as frozen):
         if not np.array_equal(duplicates, frozen["duplicates"]) or any(
             not np.array_equal(indices, frozen[part]) for part, indices in roles.items()
         ):
@@ -313,21 +314,26 @@ def evaluate(source, expected_sha, output, expected_freeze, kernel):
     final = roles["final"]
     outputs = {}
     for name, entry in manifest["benchmarks"].items():
-        for file_key in ("artifact", "scores"):
-            artifact = output / entry[file_key]
-            if artifact.parent != output or sha256(artifact) != entry[f"{file_key}_sha256"]:
-                raise ValueError(f"Frozen {file_key} does not match {name}")
+        artifact = output / entry["artifact"]
+        if artifact.parent != output or sha256(artifact) != entry["artifact_sha256"]:
+            raise ValueError(f"Frozen artifact does not match {name}")
         if "native_catboost" in entry:
             native = output / entry["native_catboost"]["artifact"]
             if native.parent != output or sha256(native) != entry["native_catboost"]["sha256"]:
                 raise ValueError("Frozen native CatBoost bytes changed")
-        vector = np.load(output / entry["scores"], allow_pickle=False)
+        scores = output / entry["scores"]
+        mismatch = f"Frozen scores do not match {name}"
+        if scores.parent != output:
+            raise ValueError(mismatch)
+        with BytesIO(verified_bytes(scores, entry["scores_sha256"], mismatch)) as stream:
+            vector = np.load(stream, allow_pickle=False)
         if vector.shape != (len(final),) or not np.isfinite(vector).all() or not np.all((vector >= 0) & (vector <= 1)):
             raise ValueError(f"Unusable frozen scores for {name}")
         outputs[name] = vector
     write_json(output / "final-label-access.json", {"opened_utc": timestamp(), "freeze_sha256": expected_freeze,
                                                     "all_splits_and_scores_verified": True})
-    outcomes = read_outcomes(source)
+    outcomes = read_outcomes(snapshot)
+    del snapshot
     expected_record_count = len(frame)
     if len(outcomes) != expected_record_count:
         raise ValueError("Final labels do not align exactly with the source")
@@ -362,7 +368,8 @@ def evaluate(source, expected_sha, output, expected_freeze, kernel):
                "arms": results, "private_prediction_sha256": sha256(output / "evaluation-predictions.npz"),
                "completed_utc": timestamp(), **_memory(kernel)}
     write_json(output / "evaluation.json", summary)
-    write_json(output / "source-audit.json", audit(frame, outcomes, source, features))
+    write_json(output / "source-audit.json", audit(frame, outcomes, features, source_sha256=context["source_sha256"],
+                                                   source_bytes=context["source_bytes"]))
     print("evaluation_sha256", sha256(output / "evaluation.json"), flush=True)
 
 

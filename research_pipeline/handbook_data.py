@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ SOURCE_COLUMNS = (
 )
 LABEL_COLUMNS = ("TX_FRAUD", "TX_FRAUD_SCENARIO")
 SOURCE_ROWS = 1_754_155
+SNAPSHOT_LIMIT = 256 * 1024**2
 DAYS = 183
 DAY_SECONDS = 86_400
 ROLE_RANGES = {"fit": (0, 56), "tune": (63, 84), "calibration": (91, 105),
@@ -34,11 +36,31 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def read_predictors(path: Path) -> pd.DataFrame:
-    columns = tuple(pd.read_csv(path, nrows=0).columns)
+def verified_bytes(path: Path, expected_sha: str, mismatch: str) -> bytes:
+    """Verify a bounded, immutable copy. Consumers never reopen the checked path."""
+    with path.open("rb") as source, BytesIO() as buffer:
+        while chunk := source.read(1024**2):
+            if buffer.tell() + len(chunk) > SNAPSHOT_LIMIT:
+                raise ValueError(f"Handbook input exceeds the snapshot limit: {path.name}")
+            buffer.write(chunk)
+        snapshot = buffer.getvalue()
+    if hashlib.sha256(snapshot).hexdigest() != expected_sha:
+        raise ValueError(mismatch)
+    return snapshot
+
+
+def _read_csv(snapshot: bytes, **options) -> pd.DataFrame:
+    # File-like inputs have no filename for pandas to infer gzip compression.
+    compression = "gzip" if snapshot.startswith(b"\x1f\x8b") else None
+    with BytesIO(snapshot) as stream:
+        return pd.read_csv(stream, compression=compression, **options)
+
+
+def read_predictors(snapshot: bytes) -> pd.DataFrame:
+    columns = tuple(_read_csv(snapshot, nrows=0).columns)
     if len(columns) != len(SOURCE_COLUMNS) or set(columns) != set(SOURCE_COLUMNS):
         raise ValueError("The Handbook transaction schema does not match the pinned generator")
-    frame = pd.read_csv(path, usecols=SOURCE_COLUMNS[:-2], float_precision="round_trip")
+    frame = _read_csv(snapshot, usecols=SOURCE_COLUMNS[:-2], float_precision="round_trip")
     if len(frame) != SOURCE_ROWS or frame.isna().any().any():
         raise ValueError("Unexpected cardinality or missing predictor cells in the standard simulation")
     for name, low, high in (("TRANSACTION_ID", 0, SOURCE_ROWS - 1), ("TX_TIME_SECONDS", 0, DAYS * DAY_SECONDS - 1),
@@ -64,8 +86,8 @@ def read_predictors(path: Path) -> pd.DataFrame:
     return frame
 
 
-def read_outcomes(path: Path, *, nrows: int | None = None) -> pd.DataFrame:
-    labels = pd.read_csv(path, usecols=LABEL_COLUMNS, nrows=nrows)
+def read_outcomes(snapshot: bytes, *, nrows: int | None = None) -> pd.DataFrame:
+    labels = _read_csv(snapshot, usecols=LABEL_COLUMNS, nrows=nrows)
     fraud, scenario = (labels[column].to_numpy() for column in LABEL_COLUMNS)
     if fraud.dtype.kind not in "iu" or scenario.dtype.kind not in "iu":
         raise ValueError("Simulator labels and scenario codes must be integers")
@@ -129,7 +151,8 @@ def _quantiles(values: pd.Series) -> dict:
     return {f"p{int(probability * 100):02}": float(value) for probability, value in percentiles.items()}
 
 
-def audit(frame: pd.DataFrame, labels: pd.DataFrame, source: Path, features: pd.DataFrame) -> dict:
+def audit(frame: pd.DataFrame, labels: pd.DataFrame, features: pd.DataFrame, *,
+          source_sha256: str, source_bytes: int) -> dict:
     """Audit all generated outcomes after the policy and score files are frozen."""
     if not frame.index.equals(labels.index):
         raise ValueError("Audit outcomes must align with their source rows")
@@ -153,7 +176,7 @@ def audit(frame: pd.DataFrame, labels: pd.DataFrame, source: Path, features: pd.
     quartiles = joined["TX_AMOUNT"].quantile([0.25, 0.75])
     upper_fence = quartiles.iloc[1] + 1.5 * (quartiles.iloc[1] - quartiles.iloc[0])
     return {
-        "source_sha256": sha256(source), "source_bytes": source.stat().st_size,
+        "source_sha256": source_sha256, "source_bytes": source_bytes,
         "source_columns": list(SOURCE_COLUMNS), "source_rows": len(frame), "source_column_count": len(SOURCE_COLUMNS),
         "source_dtypes": {name: str(joined[name].dtype) for name in SOURCE_COLUMNS},
         "missing_cells": {name: int(joined[name].isna().sum()) for name in SOURCE_COLUMNS},

@@ -1,21 +1,22 @@
 """Recalculate selected Handbook results from authorized frozen predictions without model loading."""
 
 import argparse
+from io import BytesIO
 import json
 from pathlib import Path
 
 import numpy as np
 
-from research_pipeline.handbook_data import sha256
+from research_pipeline.handbook_data import verified_bytes
 from research_pipeline.handbook_metrics import confusion, daily_mask, rank_order, threshold_mask
 
 
 def verify(predictions: Path, report: Path, freeze: Path) -> dict:
     results = json.loads(report.read_text(encoding="utf-8"))
-    if sha256(predictions) != results["private_prediction_sha256"] or sha256(freeze) != results["freeze_sha256"]:
-        raise ValueError("Predictions or policy manifest differ from the committed evidence digest")
-    frozen = json.loads(freeze.read_text(encoding="utf-8"))
-    with np.load(predictions, allow_pickle=False) as records:
+    mismatch = "Predictions or policy manifest differ from the committed evidence digest"
+    frozen = json.loads(verified_bytes(freeze, results["freeze_sha256"], mismatch).decode("utf-8"))
+    with (BytesIO(verified_bytes(predictions, results["private_prediction_sha256"], mismatch)) as stream,
+          np.load(stream, allow_pickle=False) as records):
         row_ids, days, labels = (records[name] for name in ("row_ids", "days", "labels"))
         n = len(labels)
         if n != results["final_rows"] or len(days) != n or len(row_ids) != n or int(labels.sum()) != results["final_fraud_labels"]:
