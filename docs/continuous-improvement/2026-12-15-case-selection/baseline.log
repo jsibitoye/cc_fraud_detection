@@ -1,0 +1,173 @@
+$ /opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node /workspace/scratch/8a6df2518847/fraud_case_selection_baseline/reviewer_app/web/node_modules/vite/bin/vite.js build
+vite v8.4.1 building client environment for production...
+transforming...
+✓ 15 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.45 kB │ gzip:  0.28 kB
+dist/assets/index-DmhkbwoS.css   10.85 kB │ gzip:  3.37 kB
+dist/assets/index-B3SjDGSi.js   254.30 kB │ gzip: 76.97 kB
+
+✓ built in 138ms
+
+exit_code=0
+
+$ /opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test checks/case-lifecycle.test.mjs
+✖ closing a case discards an already pending case response (195.946177ms)
+✖ a completed save does not replace a subsequently opened case (70.484703ms)
+✖ a save completion cannot supersede a newer case request still in flight (54.903209ms)
+✖ closing a case while saving does not reopen it after the save (41.319653ms)
+✖ closing and reopening the same row isolates the new case session (62.489897ms)
+✔ saving and amending the current case refreshes its revision (71.079118ms)
+✖ a newly opened case does not inherit another case save receipt (72.627236ms)
+✔ out-of-order case reads retain the most recent selection (33.641432ms)
+✖ a late failed save is not shown as an error on another case (45.813655ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 2
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1248.948081
+
+✖ failing tests:
+
+test at checks/case-lifecycle.test.mjs:140:1
+✖ closing a case discards an already pending case response (195.946177ms)
+  AssertionError [ERR_ASSERTION]: A closed case panel must stay closed after an older request completes
+  + actual - expected
+  
+  + 'Source row 202'
+  - null
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/8a6df2518847/fraud_case_selection_baseline/reviewer_app/web/checks/case-lifecycle.test.mjs:150:10)
+      at runNextTicks (node:internal/process/task_queues:65:5)
+      at listOnTimeout (node:internal/timers:644:9)
+      at process.processTimers (node:internal/timers:618:7)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'Source row 202',
+    expected: null,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at checks/case-lifecycle.test.mjs:153:1
+✖ a completed save does not replace a subsequently opened case (70.484703ms)
+  AssertionError [ERR_ASSERTION]: The new case has its own save state
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/8a6df2518847/fraud_case_selection_baseline/reviewer_app/web/checks/case-lifecycle.test.mjs:160:10)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at checks/case-lifecycle.test.mjs:168:1
+✖ a save completion cannot supersede a newer case request still in flight (54.903209ms)
+  AssertionError [ERR_ASSERTION]: Finishing A must not supersede the already requested B
+  + actual - expected
+  
+  + 'Source row 101'
+  - 'Source row 202'
+                ^
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/8a6df2518847/fraud_case_selection_baseline/reviewer_app/web/checks/case-lifecycle.test.mjs:179:10)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'Source row 101',
+    expected: 'Source row 202',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at checks/case-lifecycle.test.mjs:184:1
+✖ closing a case while saving does not reopen it after the save (41.319653ms)
+  AssertionError [ERR_ASSERTION]: Finishing an already submitted review must not reopen its closed case
+  + actual - expected
+  
+  + 'Source row 101'
+  - null
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/8a6df2518847/fraud_case_selection_baseline/reviewer_app/web/checks/case-lifecycle.test.mjs:194:10)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'Source row 101',
+    expected: null,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at checks/case-lifecycle.test.mjs:203:1
+✖ closing and reopening the same row isolates the new case session (62.489897ms)
+  AssertionError [ERR_ASSERTION]: An earlier session must not refresh the reopened case even when the row matches
+  
+  3 !== 2
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/8a6df2518847/fraud_case_selection_baseline/reviewer_app/web/checks/case-lifecycle.test.mjs:215:10)
+      at runNextTicks (node:internal/process/task_queues:65:5)
+      at listOnTimeout (node:internal/timers:644:9)
+      at process.processTimers (node:internal/timers:618:7)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 3,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at checks/case-lifecycle.test.mjs:233:1
+✖ a newly opened case does not inherit another case save receipt (72.627236ms)
+  AssertionError [ERR_ASSERTION]: An unreviewed case must not display a previous case save receipt
+  + actual - expected
+  
+  + 'Review saved.'
+  - ''
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/8a6df2518847/fraud_case_selection_baseline/reviewer_app/web/checks/case-lifecycle.test.mjs:239:10)
+      at runNextTicks (node:internal/process/task_queues:65:5)
+      at listOnTimeout (node:internal/timers:644:9)
+      at process.processTimers (node:internal/timers:618:7)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'Review saved.',
+    expected: '',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at checks/case-lifecycle.test.mjs:254:1
+✖ a late failed save is not shown as an error on another case (45.813655ms)
+  AssertionError [ERR_ASSERTION]: A conflict from an older case belongs to that case, not the current one
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/8a6df2518847/fraud_case_selection_baseline/reviewer_app/web/checks/case-lifecycle.test.mjs:263:10)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+exit_code=1

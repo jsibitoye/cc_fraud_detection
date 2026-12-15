@@ -1,0 +1,63 @@
+$ /opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node /opt/codex/runtimes/codex-primary-runtime/dependencies/node/lib/node_modules/npm/bin/npm-cli.js ci --ignore-scripts --no-audit --no-fund --fetch-retries=0 --fetch-timeout=20000
+
+added 61 packages in 2s
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: 'fraud-review-workbench@1.0.0',
+npm warn EBADENGINE   required: { node: '24.14.0' },
+npm warn EBADENGINE   current: { node: 'v24.24.0', npm: '11.21.3' }
+npm warn EBADENGINE }
+
+exit_code=0
+
+$ /opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node /opt/codex/runtimes/codex-primary-runtime/dependencies/node/lib/node_modules/npm/bin/npm-cli.js run test:ui
+
+> fraud-review-workbench@1.0.0 pretest:ui
+> vite build
+
+vite v8.4.1 building client environment for production...
+transforming...
+✓ 15 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.45 kB │ gzip:  0.29 kB
+dist/assets/index-DmhkbwoS.css   10.85 kB │ gzip:  3.37 kB
+dist/assets/index-B_5E9j0w.js   254.56 kB │ gzip: 77.08 kB
+
+✓ built in 125ms
+
+> fraud-review-workbench@1.0.0 test:ui
+> node --test checks/case-lifecycle.test.mjs
+
+✔ closing a case discards an already pending case response (171.734513ms)
+✔ a completed save does not replace a subsequently opened case (75.204219ms)
+✔ a save completion cannot supersede a newer case request still in flight (68.439224ms)
+✔ closing a case while saving does not reopen it after the save (45.407719ms)
+✔ closing and reopening the same row isolates the new case session (47.350673ms)
+✔ saving and amending the current case refreshes its revision (43.7071ms)
+✔ a newly opened case does not inherit another case save receipt (57.437357ms)
+✔ out-of-order case reads retain the most recent selection (37.035664ms)
+✔ a late failed save is not shown as an error on another case (39.61878ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1109.407815
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+exit_code=0
+
+$ /opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node node_modules/@playwright/test/cli.js test --list
+Listing tests:
+  revocation.spec.js:6:1 › operator revocation closes case, outcome and export access
+  workflow.spec.js:30:1 › validates scope, scores the public release, records review and exports aggregate evidence
+Total: 2 tests in 2 files
+
+exit_code=0
+
+$ git diff --check
+
+exit_code=0

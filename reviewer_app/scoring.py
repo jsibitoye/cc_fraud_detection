@@ -15,12 +15,13 @@ from research_pipeline.ulb_benchmark import ULB_FEATURES, load_ulb
 from scripts.reassess_historical_thresholds import select_validation_f1
 from scripts.run_ulb_benchmark import _environment, _score_rows
 
+from .dataset import DATASET_ID
+
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_SHA256 = "76274b691b16a6c49d3f159c883398e03ccd6d1ee12d9d8ee38f4b4b98551a89"
 FREEZE_SHA256 = "08e73250b6e05a50ce0d91e8950f1fc0a66795be88134e09be6a618f04c75e61"
 SOURCE_BYTES = 150_828_752
-DATASET_ID = "ulb-worldline-v3"
 MODEL_ID = "ulb-catboost-cd9905c"
 POLICY_ID = "hourly-review-50-bps-v1"
 THRESHOLD_ID = "ulb-validation-f1-ge-v1"

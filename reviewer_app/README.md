@@ -32,6 +32,50 @@ Open `http://127.0.0.1:8765`. The startup script creates two role access keys in
 
 ## Verification
 
+### Storage regressions without model artifacts
+
+The export summary uses one PostgreSQL statement so a concurrent review cannot
+combine current dispositions from one snapshot with an event count from another.
+The JSON schema and canonical digest format remain `reviewer-aggregate-export-v1`.
+
+For storage-only checks, install `psycopg[binary]==3.3.9` and set
+`REVIEWER_TEST_DATABASE_URL` to a disposable PostgreSQL database where the test
+role can create schemas. Run:
+
+```text
+python -m unittest reviewer_app.tests.test_storage -v
+```
+
+These tests create synthetic records in a unique schema and drop only that
+schema afterward. They cover concurrent commits, revision totals, deterministic
+exports and digests, dataset scope, and revoked access. They need no CSV, model
+artifacts, or scoring dependencies. Without the explicit test database URL the
+suite reports a skip; that is not a successful database verification.
+
+The `Reviewer storage` GitHub Actions workflow supplies PostgreSQL 17.12. It
+first requires the concurrency test to detect the original export defect from
+the recorded baseline, then runs the corrected storage tests.
+
+### Case selection without model artifacts
+
+From `reviewer_app/web`, run:
+
+```text
+npm ci --ignore-scripts --no-audit --no-fund
+npm run test:ui
+```
+
+The command builds the actual interface and runs nine DOM regressions with
+synthetic API responses. They exercise delayed case reads and review writes,
+closing and reopening cases, per-case status, normal revision updates, and
+queue refresh after a saved review. A completed write updates the queue without
+reopening a closed case or replacing a newer selection. These checks use jsdom
+and do not require a server, database, model, CSV, or access keys. They verify
+interaction state; the separate browser workflow below verifies the running
+application. The `Reviewer UI` workflow runs these checks with Node.js 24.14.0.
+
+### Scoring and browser workflow
+
 ```powershell
 $env:REVIEWER_TEST_MODEL_RUN = $frozen
 $env:REVIEWER_TEST_RELEASE = $source
