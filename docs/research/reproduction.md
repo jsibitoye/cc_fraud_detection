@@ -25,3 +25,19 @@ Run `python -B scripts/audit_dataset_provenance.py` to generate the base provena
 Install the local scorer from the [pinned environment instructions](local-model-scoring.md). The teaching fixture and its two registered policies check exact artifact selection, constant score and distinct decisions under two thresholds. The fixture identifies implementation behavior. Fraud-effectiveness findings use the research analyses recorded above.
 
 To run the repository tests in the project research runtime, set `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, and `MKL_NUM_THREADS` to `1` and run `python -B -m unittest discover -s tests -v`. This is developer regression evidence. For an exact historical comparison, use the source and input hashes recorded in the relevant report. The [evaluation protocol](evaluation-protocol-v1.md) sets out the conditions for new independent scoring of an unchanged model.
+
+## Verify ULB source integrity
+
+The ULB reader copies each requested source read into a private temporary file, verifies that copy against the declared SHA-256, and parses the same copy. This prevents an in-place edit of the source from changing predictor or label values after verification. Predictor columns and requested label rows are parsed as before; copying raw bytes does not materialize withheld labels into a DataFrame.
+
+Each read needs temporary storage approximately equal to the source file's size, in addition to its existing parsed data. Copying uses a bounded 1 MiB buffer. The source handle closes before parsing, and the temporary file closes on normal exit and exceptions. Python's [temporary-file configuration](https://docs.python.org/3.11/library/tempfile.html#tempfile.gettempdir) controls its location; select a suitable private location before starting the process if required by the source's handling terms.
+
+In a Python 3.11 test environment with numpy 2.4.6 and pandas 3.0.3, run the synthetic reader checks without obtaining a dataset or loading a model:
+
+```bash
+python -B -m unittest discover -s tests -p test_ulb_benchmark.py -v
+```
+
+The [ULB source-integrity workflow](../../.github/workflows/ulb-source-integrity.yml) also verifies that the exact original reader fails the two concurrent source-edit regressions. The [implementation checkpoint](../continuous-improvement/2026-12-15-source-integrity.md) records the original failures, corrected results, runtime and limitations.
+
+Historical manifests and reports retain their original code fingerprints. For example, the ULB treatment runner includes `research_pipeline/ulb_benchmark.py` in its pinned code set. Reproduce a frozen historical run from its recorded source revision; do not refresh its fingerprints to accept a newer reader, or attribute this fix to an earlier run. These synthetic checks establish reader behavior, not new fraud-effectiveness results.

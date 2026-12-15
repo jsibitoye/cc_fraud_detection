@@ -1,0 +1,27 @@
+test_development_does_not_materialize_final_or_unmatured_labels (test_ulb_benchmark.UlbBenchmarkTests.test_development_does_not_materialize_final_or_unmatured_labels) ... ok
+test_labels_are_parsed_from_the_verified_bytes (test_ulb_benchmark.UlbBenchmarkTests.test_labels_are_parsed_from_the_verified_bytes) ... FAIL
+test_predictors_are_parsed_from_the_verified_bytes (test_ulb_benchmark.UlbBenchmarkTests.test_predictors_are_parsed_from_the_verified_bytes) ... FAIL
+test_ties_and_exact_repetitions_are_handled_without_label_information (test_ulb_benchmark.UlbBenchmarkTests.test_ties_and_exact_repetitions_are_handled_without_label_information) ... ok
+test_unsorted_csv_keeps_stable_physical_row_identity_and_aligned_labels (test_ulb_benchmark.UlbBenchmarkTests.test_unsorted_csv_keeps_stable_physical_row_identity_and_aligned_labels) ... ok
+test_wrong_release_hash_and_invalid_schemas_are_rejected (test_ulb_benchmark.UlbBenchmarkTests.test_wrong_release_hash_and_invalid_schemas_are_rejected) ... ok
+
+======================================================================
+FAIL: test_labels_are_parsed_from_the_verified_bytes (test_ulb_benchmark.UlbBenchmarkTests.test_labels_are_parsed_from_the_verified_bytes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_three/tests/test_ulb_benchmark.py", line 112, in test_labels_are_parsed_from_the_verified_bytes
+    self.assertEqual(labels.loc[102], 0, "A label read must use the verified snapshot")
+AssertionError: np.int8(1) != 0 : A label read must use the verified snapshot
+
+======================================================================
+FAIL: test_predictors_are_parsed_from_the_verified_bytes (test_ulb_benchmark.UlbBenchmarkTests.test_predictors_are_parsed_from_the_verified_bytes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_three/tests/test_ulb_benchmark.py", line 97, in test_predictors_are_parsed_from_the_verified_bytes
+    self.assertEqual(cohort.final_features().loc[102, "V1"], 102,
+AssertionError: np.float64(902.0) != 102 : A predictor read must use the verified snapshot
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.121s
+
+FAILED (failures=2)
