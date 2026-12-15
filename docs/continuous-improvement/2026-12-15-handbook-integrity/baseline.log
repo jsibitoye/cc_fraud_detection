@@ -1,0 +1,65 @@
+test_batch_and_stream_policies_differ_without_lookahead (test_handbook_benchmark.HandbookBenchmarkTests.test_batch_and_stream_policies_differ_without_lookahead) ... ok
+test_current_and_future_day_changes_do_not_change_prior_history (test_handbook_benchmark.HandbookBenchmarkTests.test_current_and_future_day_changes_do_not_change_prior_history) ... ok
+test_duplicate_signature_keeps_labels_out_and_preserves_eligibility_days (test_handbook_benchmark.HandbookBenchmarkTests.test_duplicate_signature_keeps_labels_out_and_preserves_eligibility_days) ... ok
+test_model_fit_count_and_sampling_budget (test_handbook_benchmark.HandbookBenchmarkTests.test_model_fit_count_and_sampling_budget) ... ok
+test_thresholds_use_validation_scores_and_allow_zero_alerts (test_handbook_benchmark.HandbookBenchmarkTests.test_thresholds_use_validation_scores_and_allow_zero_alerts) ... ok
+test_already_changed_inputs_fail_before_final_label_access (test_handbook_integrity.HandbookIntegrityTests.test_already_changed_inputs_fail_before_final_label_access) ... ok
+test_development_label_change_before_freeze (test_handbook_integrity.HandbookIntegrityTests.test_development_label_change_before_freeze) ... FAIL
+test_policy_replacement (test_handbook_integrity.HandbookIntegrityTests.test_policy_replacement) ... evaluation_sha256 5c4af75c3c1856f54a8e97d91d893a611081dc60199854062b0106ec24b82809
+FAIL
+test_predictors_and_audit_use_original_source_after_replacement (test_handbook_integrity.HandbookIntegrityTests.test_predictors_and_audit_use_original_source_after_replacement) ... evaluation_sha256 0fa10bcd73db429411ac02b1f3690b855a8340d9da878ec07699f24f81c4a676
+FAIL
+test_score_replacement (test_handbook_integrity.HandbookIntegrityTests.test_score_replacement) ... evaluation_sha256 3ef33d118470b7b00bc2d99db81296c3a17f169d9847b203cc15bb0f43b9c3fa
+FAIL
+test_transient_final_label_change_preserves_original_audit (test_handbook_integrity.HandbookIntegrityTests.test_transient_final_label_change_preserves_original_audit) ... evaluation_sha256 a7a2fe9d09dad532fa3e4372353ceea1ca01d846b0d70c9f50a5a10cb2512c19
+FAIL
+
+======================================================================
+FAIL: test_development_label_change_before_freeze (test_handbook_integrity.HandbookIntegrityTests.test_development_label_change_before_freeze)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 114, in test_development_label_change_before_freeze
+    runner.freeze(self.source, self.source_sha, self.root, None)
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/scripts/handbook_benchmark.py", line 247, in freeze
+    labels = read_outcomes(source, nrows=int(np.searchsorted(frame["TX_TIME_DAYS"], 140)))["TX_FRAUD"].to_numpy()
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 109, in read
+    self.assertEqual(labels.loc[2, "TX_FRAUD"], 0, "development label changed")
+AssertionError: np.int64(1) != 0 : development label changed
+
+======================================================================
+FAIL: test_policy_replacement (test_handbook_integrity.HandbookIntegrityTests.test_policy_replacement)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 168, in test_policy_replacement
+    self.assertEqual(alerts, int((self.scores >= 0.5).sum()), "policy changed")
+AssertionError: 0 != 22 : policy changed
+
+======================================================================
+FAIL: test_predictors_and_audit_use_original_source_after_replacement (test_handbook_integrity.HandbookIntegrityTests.test_predictors_and_audit_use_original_source_after_replacement)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 148, in test_predictors_and_audit_use_original_source_after_replacement
+    self.assertEqual(records["amount_first"][0], 141.0, "predictor changed")
+AssertionError: np.float64(999.0) != 141.0 : predictor changed
+
+======================================================================
+FAIL: test_score_replacement (test_handbook_integrity.HandbookIntegrityTests.test_score_replacement)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 159, in test_score_replacement
+    self.assertEqual(records["logistic-a"][0], 0.1, "score changed")
+AssertionError: np.float64(0.9) != 0.1 : score changed
+
+======================================================================
+FAIL: test_transient_final_label_change_preserves_original_audit (test_handbook_integrity.HandbookIntegrityTests.test_transient_final_label_change_preserves_original_audit)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/8a6df2518847/fraud_cycle_four/tests/test_handbook_integrity.py", line 138, in test_transient_final_label_change_preserves_original_audit
+    self.assertEqual(report["final_fraud_labels"], 21, "final label count changed under original digest")
+AssertionError: 22 != 21 : final label count changed under original digest
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.421s
+
+FAILED (failures=5)
