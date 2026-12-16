@@ -1,55 +1,74 @@
-# Credit Card Fraud Detection Research
+# Credit card fraud detection under a review budget
 
-This project studies how threshold selection, source dependence and investigator capacity affect card fraud detection. It includes historical synthetic experiments, a frozen ULB–Worldline benchmark, an independent Fraud Detection Handbook simulation, and a local review workbench.
+**Which 209 transactions should investigators review first?** In a historical sample of 42,439 payments, the CatBoost ranking surfaced **42 of 52 fraud labels**. Logistic regression found 40. Reviewing the largest payments first found one.
 
-- [Fraud Intelligence Research Lab dashboard](dashboard/README.md)
-- [Independent evaluation: start here](docs/research/independent-review.md)
-- [Manuscripts and revision history](publication_package/README_publication_package.md)
-- [Reproduction and scoring](docs/research/reproduction.md)
-- [ULB–Worldline benchmark](reports/independent_ulb_2026_12_05/evaluation.md)
-- [Fraud Detection Handbook simulation](reports/handbook_2026_12_05/evaluation.md)
-- [Actual issuer-control comparison requirements](docs/research/issuer-control-comparison.md)
-- [Local reviewer workbench](reviewer_app/README.md)
+**[Try the interactive benchmark](https://fraud-intelligence-lab.onrender.com/#compare)** · [Check the results](reports/independent_ulb_2026_12_05/evaluation.md#review-capacity-sensitivity) · [Read the study (PDF)](publication_package/revision_consolidated_2026_12_05/card-fraud-research-review-edition.pdf)
 
-The researcher, Joshua Seyi Ibitoye, reports starting the project in 2021. This is an author-reported start date; the preserved June 2026 baseline and December 2026 experiments and release retain their actual dates.
+## What did 213 extra reviews find?
 
-The two public benchmark comparisons use research baselines under fixed review capacity. An actual issuer-control comparison requires aligned control decisions and mature outcomes. The local workbench requires separately authorized model artifacts and data.
+The dashboard uses recorded results. You can try it without installing software or uploading transaction data.
 
-## Original training example
+1. Select **ULB–Worldline** and keep the chart on **Found**.
+2. Choose **0.50% per hour**. Expand **View comparison data** to see the counts.
+3. Change the budget to **1.00% per hour**. Which rankings now tie?
 
-## 1) Setup (Windows PowerShell)
-```powershell
-# 1. Create & activate virtual environment
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+| Hourly limit | Reviews | CatBoost | Logistic regression | Amount first |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.10% | 39 | 28 | 25 | 0 |
+| 0.50% | 209 | 42 | 40 | 1 |
+| 1.00% | 422 | 42 | 42 | 2 |
 
-# 2. Upgrade pip and install deps
-python -m pip install --upgrade pip
-pip install -r requirements.txt
+**Logistic regression found two more fraud labels with the extra reviews. CatBoost stayed at 42.** Each method gets the same number of reviews, rounded down separately in each of six hourly windows. A tie in counts can still mean different transactions were selected.
+
+<details>
+<summary>Check the change locally with Node.js</summary>
+
+From the repository root, run this with Node.js 24. It uses the dashboard’s own comparison function and aggregate counts. No packages, raw data or model files are required.
+
+```sh
+node --input-type=module -e "
+import { datasets } from './dashboard/evidence.js'
+import { compareTiers } from './dashboard/capacity.js'
+for (const policy of ['catboost', 'logistic', 'amount']) {
+  const steps = compareTiers('ulb', datasets.ulb, policy)
+  const { extra, gain } = steps.find(s => s.start === '50' && s.end === '100')
+  console.log(policy, extra, gain)
+}"
 ```
 
-## 2) Put data files
-Create a folder named `data` in this project (already present) and copy these files into it:
-- `nigeria_credit_card_fraud_dataset.csv`
-- `nigeria_credit_card_fraud_dataset_2.csv`  (optional, if you want ~200k rows)
+Each line gives the ranking, extra reviews and additional fraud labels found.
 
-> If you downloaded from Chat, just move them into the `data/` folder.
-
-## 3) Run the training
-```powershell
-# Use both files (200k rows)
-python main.py --data data/nigeria_credit_card_fraud_dataset.csv data/nigeria_credit_card_fraud_dataset_2.csv
-
-# Or use just one file (100k rows)
-python main.py --data data/nigeria_credit_card_fraud_dataset.csv
+```text
+catboost 213 0
+logistic 213 2
+amount 213 1
 ```
 
-## 4) What you get
-- A trained model at `models/rf_model.joblib`
-- A metrics report at `reports/metrics.txt`
-- Console output with ROC-AUC, Precision/Recall/F1, and Confusion Matrix
+See the [dashboard guide](dashboard/README.md) for the local build, offline version and evidence checks.
 
-## Notes
-- We use **RandomForest (class_weight='balanced')** to handle class imbalance cleanly without SMOTE (fewer dependencies and less code).
-- We extract simple time features (hour, day-of-week, is-weekend) and one-hot encode categorical features.
-- Everything is wrapped in a **single scikit-learn Pipeline** for training and inference. See the source-lineage and historical limitations in the current manuscript.
+</details>
+
+## Explore the research
+
+- **Historical payments.** The [ULB–Worldline report](reports/independent_ulb_2026_12_05/evaluation.md) explains the chronological split and why six windows from the anonymized 2013 release support only descriptive conclusions.
+- **Simulated payments.** The [Fraud Detection Handbook study](reports/handbook_2026_12_05/evaluation.md) compares daily review limits on independent synthetic data. Look for how the ranking changes across fraud scenarios.
+- **Methods and evidence.** Start with the [independent evaluation guide](docs/research/independent-review.md), [reproduction instructions](docs/research/reproduction.md) or [manuscripts and revision history](publication_package/README_publication_package.md).
+
+The dashboard replays aggregate counts and includes a separate [hypothetical workload calculator](https://fraud-intelligence-lab.onrender.com/#calculator). Running the frozen model in the [local reviewer workbench](reviewer_app/README.md) requires separately authorized model files and data. Neither benchmark establishes issuer effectiveness or financial savings. An [issuer comparison](docs/research/issuer-control-comparison.md) requires recorded control decisions on the same eligible population and mature outcomes.
+
+<details>
+<summary>Original synthetic training experiment</summary>
+
+The earlier [training script](main.py) applies SMOTE to the training split and compares multiple models. Its input schema and evaluation differ from both dashboard benchmarks. For a local run in a prepared Python environment, supply one compatible synthetic CSV and a new version label. Replace the example path with your file.
+
+```sh
+python main.py --data path/to/synthetic.csv --version local01
+```
+
+The script writes the selected pipeline to `models_local01/` and the metrics and best-model report to `results_local01/`. Check the required columns in `load_data` before running.
+
+</details>
+
+Joshua Seyi Ibitoye reports starting this research in 2021. The preserved baseline dates to June 2026. The benchmark runs and release date to December 2026.
+
+If you use the lab for teaching or model evaluation, **star this repository** to find it again. [Report a discrepancy](https://github.com/jsibitoye/cc_fraud_detection/issues/new) with the benchmark, budget and expected counts. Leave out transaction records and personal data.
