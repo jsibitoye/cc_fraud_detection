@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from research_pipeline.handbook_data import ROLE_RANGES, SNAPSHOT_LIMIT, SOURCE_ROWS, verified_bytes
-from research_pipeline.handbook_metrics import confusion, daily_mask, rank_order, threshold_mask
+from research_pipeline.handbook_metrics import chronological_cap, confusion, daily_mask, rank_order, threshold_mask
 from research_pipeline.handbook_prediction_archive import preflight_predictions
 
 
@@ -59,9 +59,21 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             raise ValueError("Scenario claims must cover every arm")
         if any(scenario_claims) and scenario is None:
             raise ValueError("Scenario claims require the prediction scenario vector")
+        retrospective = "retrospective_whole_period"
+        streaming = "stream_first_50_at_validation_threshold"
+        retrospective_arms = {name for name, arm in results["arms"].items() if retrospective in arm}
+        streaming_arms = {name for name, arm in results["arms"].items() if streaming in arm}
+        if retrospective_arms and retrospective_arms != expected_arms:
+            raise ValueError("Retrospective claims must cover every arm")
+        expected_streaming = {name for name, entry in frozen["benchmarks"].items()
+                              if "validation_f1" in entry["thresholds"]}
+        if streaming_arms and streaming_arms != expected_streaming:
+            raise ValueError("Streaming claims must cover exactly the frozen validation-F1 arms")
         _, counts = np.unique(days, return_counts=True)
         comparisons = 0
         scenario_arms = 0
+        retrospective_comparisons = 0
+        streaming_comparisons = 0
         outcomes = {}
         keys = ("eligible", "positive_labels", "alerts", "tp", "fp", "fn", "tn", "precision", "recall", "f1", "fpr", "fnr")
         for name, arm in results["arms"].items():
@@ -98,11 +110,34 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                     if any(observed[key] != arm["thresholds"][policy][key] for key in keys):
                         raise ValueError(f"Threshold comparison differs for {name} under {policy}")
                     comparisons += 1
+            # Source validation establishes chronological row IDs; the archive
+            # omits elapsed seconds, so IDs preserve that ordering and its ties.
+            if name in retrospective_arms:
+                claimed = arm[retrospective]
+                if not isinstance(claimed, dict) or claimed.keys() != {"25", "50", "100", "200"}:
+                    raise ValueError("Retrospective claims differ from the frozen capacity set")
+                ranked = rank_order(scores, row_ids, row_ids)
+                for capacity, expected in claimed.items():
+                    selected = np.zeros(n, dtype=bool)
+                    selected[ranked[:int(capacity)]] = True
+                    observed = confusion(labels, selected)
+                    if any(observed[key] != expected[key] for key in keys):
+                        raise ValueError(f"Retrospective comparison differs for {name} at {capacity}")
+                    retrospective_comparisons += 1
+            if name in streaming_arms:
+                cut = frozen["benchmarks"][name]["thresholds"]["validation_f1"]
+                selected = chronological_cap(threshold_mask(scores, cut), row_ids, row_ids, days, 50)
+                observed = confusion(labels, selected)
+                if any(observed[key] != arm[streaming][key] for key in keys):
+                    raise ValueError(f"Streaming comparison differs for {name}")
+                streaming_comparisons += 1
             outcomes[name] = arm["daily_capacity"]["50"]["tp"]
     return {"verified_comparisons": comparisons, "final_rows": n, "final_fraud_labels": int(labels.sum()),
             "fraud_found_at_daily_50": outcomes, "report_sha256": actual_report_sha256,
             "report_digest_matched": report_sha256 is not None,
-            "scenario_vector_checked": scenario is not None, "verified_scenario_arms": scenario_arms}
+            "scenario_vector_checked": scenario is not None, "verified_scenario_arms": scenario_arms,
+            "verified_retrospective_comparisons": retrospective_comparisons,
+            "verified_streaming_arms": streaming_comparisons}
 
 
 if __name__ == "__main__":
