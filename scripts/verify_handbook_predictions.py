@@ -49,8 +49,19 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             raise ValueError("Frozen prediction and label row counts differ from the benchmark aggregate")
         if "final_days" in results and results["final_days"] != [int(days[0]), int(days[-1])]:
             raise ValueError("Prediction day bounds differ from the benchmark aggregate")
+        # Final scenario codes are outcomes, never ranking or threshold inputs.
+        scenario = records["scenario"] if "scenario" in records.files else None
+        if scenario is not None and (not np.isin(scenario, (0, 1, 2, 3)).all()
+                                     or not np.array_equal(scenario != 0, labels != 0)):
+            raise ValueError("Prediction scenario codes disagree with declared simulator outcomes")
+        scenario_claims = ["daily_50_scenarios" in arm for arm in results["arms"].values()]
+        if any(scenario_claims) and not all(scenario_claims):
+            raise ValueError("Scenario claims must cover every arm")
+        if any(scenario_claims) and scenario is None:
+            raise ValueError("Scenario claims require the prediction scenario vector")
         _, counts = np.unique(days, return_counts=True)
         comparisons = 0
+        scenario_arms = 0
         outcomes = {}
         keys = ("eligible", "positive_labels", "alerts", "tp", "fp", "fn", "tn", "precision", "recall", "f1", "fpr", "fnr")
         for name, arm in results["arms"].items():
@@ -66,11 +77,21 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             order = rank_order(scores, row_ids, row_ids, days)
             for capacity in ("25", "50", "100", "200", "0_5_percent"):
                 k = int(capacity) if capacity.isdigit() else counts * 50 // 10_000
-                observed = confusion(labels, daily_mask(order, counts, k))
+                selected = daily_mask(order, counts, k)
+                observed = confusion(labels, selected)
                 expected = arm["daily_capacity"][capacity]
                 if any(observed[key] != expected[key] for key in keys):
                     raise ValueError(f"Daily queue comparison differs for {name} at {capacity}")
                 comparisons += 1
+                if capacity == "50" and any(scenario_claims):
+                    actual = {str(code): {"eligible_fraud": int((scenario == code).sum()),
+                                          "fraud_found": int((selected & (scenario == code)).sum())}
+                              for code in (1, 2, 3)}
+                    claimed = arm["daily_50_scenarios"]
+                    if (claimed != actual or any(type(value) is not int
+                            for counts_by_code in claimed.values() for value in counts_by_code.values())):
+                        raise ValueError(f"Scenario comparison differs for {name} at daily capacity 50")
+                    scenario_arms += 1
             if name in frozen["benchmarks"]:
                 for policy, threshold in frozen["benchmarks"][name]["thresholds"].items():
                     observed = confusion(labels, threshold_mask(scores, threshold))
@@ -80,7 +101,8 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             outcomes[name] = arm["daily_capacity"]["50"]["tp"]
     return {"verified_comparisons": comparisons, "final_rows": n, "final_fraud_labels": int(labels.sum()),
             "fraud_found_at_daily_50": outcomes, "report_sha256": actual_report_sha256,
-            "report_digest_matched": report_sha256 is not None}
+            "report_digest_matched": report_sha256 is not None,
+            "scenario_vector_checked": scenario is not None, "verified_scenario_arms": scenario_arms}
 
 
 if __name__ == "__main__":
