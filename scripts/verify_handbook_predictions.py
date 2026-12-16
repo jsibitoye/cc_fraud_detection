@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from research_pipeline.handbook_data import SNAPSHOT_LIMIT, verified_bytes
+from research_pipeline.handbook_data import ROLE_RANGES, SNAPSHOT_LIMIT, SOURCE_ROWS, verified_bytes
 from research_pipeline.handbook_metrics import confusion, daily_mask, rank_order, threshold_mask
 
 
@@ -31,19 +31,35 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
     with (BytesIO(verified_bytes(predictions, results["private_prediction_sha256"], mismatch)) as stream,
           np.load(stream, allow_pickle=False) as records):
         row_ids, days, labels = (records[name] for name in ("row_ids", "days", "labels"))
+        if any(vector.ndim != 1 or vector.dtype.kind not in "iu" for vector in (row_ids, days, labels)):
+            raise ValueError("Prediction identities, days and labels must be one-dimensional integer vectors")
         n = len(labels)
-        if n != results["final_rows"] or len(days) != n or len(row_ids) != n or int(labels.sum()) != results["final_fraud_labels"]:
+        if not n or days.shape != (n,) or row_ids.shape != (n,) or n != results["final_rows"]:
             raise ValueError("Frozen prediction and label row counts differ from the benchmark aggregate")
-        if not np.isin(labels, (0, 1)).all() or np.any(np.diff(days) < 0) or np.any(np.diff(row_ids) <= 0):
-            raise ValueError("Prediction arrays must retain the chronological order and binary labels")
+        low, high = ROLE_RANGES["final"]
+        # Compare adjacent values directly: np.diff can wrap unsigned decreases.
+        if (not np.isin(labels, (0, 1)).all() or (row_ids < 0).any() or (row_ids >= SOURCE_ROWS).any()
+                or (days < low).any() or (days >= high).any()
+                or (days[1:] < days[:-1]).any() or (row_ids[1:] <= row_ids[:-1]).any()):
+            raise ValueError("Prediction arrays must retain the declared final partition, chronological order and binary labels")
+        if int(labels.sum()) != results["final_fraud_labels"]:
+            raise ValueError("Frozen prediction and label row counts differ from the benchmark aggregate")
+        if "final_days" in results and results["final_days"] != [int(days[0]), int(days[-1])]:
+            raise ValueError("Prediction day bounds differ from the benchmark aggregate")
         _, counts = np.unique(days, return_counts=True)
         comparisons = 0
         outcomes = {}
         keys = ("eligible", "positive_labels", "alerts", "tp", "fp", "fn", "tn", "precision", "recall", "f1", "fpr", "fnr")
         for name, arm in results["arms"].items():
             scores = records[name]
-            if scores.shape != (n,) or not np.isfinite(scores).all():
+            if (scores.shape != (n,) or scores.dtype.kind not in "fiu" or not np.isfinite(scores).all()
+                    or (scores < 0).any() or (name in frozen["benchmarks"] and (scores > 1).any())):
                 raise ValueError(f"Unusable score vector {name}")
+            # rank_order negates scores. Preserve integer ordering without unsigned wraparound.
+            if scores.dtype.kind == "u":
+                if (scores > np.iinfo(np.int64).max).any():
+                    raise ValueError(f"Unusable score vector {name}")
+                scores = scores.astype(np.int64)
             order = rank_order(scores, row_ids, row_ids, days)
             for capacity in ("25", "50", "100", "200", "0_5_percent"):
                 k = int(capacity) if capacity.isdigit() else counts * 50 // 10_000

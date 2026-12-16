@@ -1,0 +1,17 @@
+# Handbook prediction replay: schema and unsigned ordering — 2026-12-15
+
+Base f4e6b7e1eb8a9b317fe38cbc9fecf846e1a0e2d5, tree cc1e8caec3d6b9db5b154090116e6be552a5ba4a. Owner: this continuation, branch work/continuous-improvement-prediction-schema-20261215. No data acquisition, model fitting, policy tuning or change to frozen research results.
+
+The previous verifier compared adjacent transaction IDs and days using subtraction. NumPy preserves the unsigned dtype for differences, so a decreasing uint64 pair could be interpreted as increasing. The replay also accepted fractional or NaN days, out-of-partition day values, out-of-range or noninteger IDs, noninteger binary labels and probabilities outside [0,1] when aggregates happened to match. It ignored a contradictory optional final_days claim. Unsigned score negation could move a zero score ahead of a positive score at a fixed-capacity boundary.
+
+The correction validates nonempty one-dimensional integer identities/days/labels against the original generator's row and final-partition bounds. Direct adjacent comparisons are safe for signed and unsigned arrays. Validate score domain and convert bounded unsigned vectors to signed int64 before ranking; signed ranking values above 1 remain valid for the uncalibrated amount baselines. Match the observed day bounds if the report declares them. Existing hash checks, tie policy, thresholds and capacities are unchanged.
+
+## Local isolated regression
+
+Python 3.13.5 / NumPy 2.3.5. Reconstructed the exact original verifier (Git blob 5baa05871c2b9ea408d74d6cdb841ecba1f333a6) from the pinned repository. The local harness used the extracted unchanged implementations of verified_bytes, confusion, daily_mask, rank_order and threshold_mask, and the original generator constants; it was not a full checkout or locked research runtime. The synthetic report and NPZ files are generated in a temporary directory. The matching report digest is from the fixture itself, to exercise the digest path, not independent provenance.
+
+Run `python -B -m unittest discover -s tests -p test_handbook_prediction_schema.py -v` in a checkout with the project's dependencies. Local baseline: seven methods ran, 17 failed assertions and one error (the mathematically correct unsigned-ranking fixture was rejected at daily capacity 25). Candidate: seven methods passed. Exact locally tested candidate blob 6111c66e9f24ed447f85ccef9a0011bbc765f0cb; test blob c7f43ca92e47086f072c8f17f01640edbc82c604. The 26-row positive fixture expects one positive among 25 selected, independently calculated without the replay helpers. No claim of a full-suite pass until exact CI runs the original modules in the pinned runtime.
+
+References: https://numpy.org/doc/stable/reference/generated/numpy.diff.html (unsigned differences), https://numpy.org/doc/stable/reference/generated/numpy.lexsort.html (indirect sorting), https://numpy.org/doc/stable/reference/generated/numpy.load.html (allow_pickle remains false).
+
+Limits: these checks do not prove a row ID corresponds to an actual original source record, reconstruct all reported metrics, validate all report/NPZ schemas, bound decompression or authenticate an untrusted report. They do not establish scientific effectiveness or human review. Historical replay must use its original artifacts and code pins; no published results or static dashboard changed. Next: exact candidate CI, review, merge if qualified; evaluate full archive schema and resource bounds separately.
