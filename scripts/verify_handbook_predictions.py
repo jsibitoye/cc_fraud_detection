@@ -10,6 +10,7 @@ import numpy as np
 
 from research_pipeline.handbook_data import ROLE_RANGES, SNAPSHOT_LIMIT, SOURCE_ROWS, verified_bytes
 from research_pipeline.handbook_metrics import confusion, daily_mask, rank_order, threshold_mask
+from research_pipeline.handbook_prediction_archive import preflight_predictions
 
 
 def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None) -> dict:
@@ -28,7 +29,9 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
     expected_arms = set(frozen["benchmarks"]) | {"amount_first", "relative_amount_first"}
     if set(results["arms"]) != expected_arms:
         raise ValueError("Report arms differ from the frozen benchmark and ranking baselines")
-    with (BytesIO(verified_bytes(predictions, results["private_prediction_sha256"], mismatch)) as stream,
+    prediction_snapshot = verified_bytes(predictions, results["private_prediction_sha256"], mismatch)
+    preflight_predictions(prediction_snapshot, expected_arms, results["final_rows"])
+    with (BytesIO(prediction_snapshot) as stream,
           np.load(stream, allow_pickle=False) as records):
         row_ids, days, labels = (records[name] for name in ("row_ids", "days", "labels"))
         if any(vector.ndim != 1 or vector.dtype.kind not in "iu" for vector in (row_ids, days, labels)):
