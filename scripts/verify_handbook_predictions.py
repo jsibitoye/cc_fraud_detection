@@ -4,6 +4,7 @@ import argparse
 import hashlib
 from io import BytesIO
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +13,48 @@ from research_pipeline.handbook_data import ROLE_RANGES, SNAPSHOT_LIMIT, SOURCE_
 from research_pipeline.handbook_metrics import chronological_cap, confusion, daily_mask, rank_order, threshold_mask
 from research_pipeline.handbook_prediction_archive import preflight_predictions
 from research_pipeline.handbook_random_replay import verify_random_review
+
+
+
+def _strict_json(snapshot: bytes) -> dict:
+    """Reject ambiguous JSON before using any report or frozen-policy claim."""
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate JSON member")
+        return result
+
+    def invalid_constant(_):
+        raise ValueError("Nonfinite JSON number")
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("Nonfinite JSON number")
+        return number
+
+    result = json.loads(snapshot.decode("utf-8"), object_pairs_hook=unique,
+                        parse_constant=invalid_constant, parse_float=finite_float)
+    if not isinstance(result, dict):
+        raise ValueError("Expected a JSON object")
+    return result
+
+
+def _matches_metrics(observed, expected, keys):
+    """JSON booleans are not counts or rates, even when Python equates them."""
+    if not isinstance(expected, dict):
+        return False
+    for key in keys:
+        if key not in expected:
+            return False
+        actual, claimed = observed[key], expected[key]
+        if type(actual) is int and type(claimed) is not int:
+            return False
+        if type(actual) is float and type(claimed) not in (int, float):
+            return False
+        if claimed != actual:
+            return False
+    return True
 
 
 def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None) -> dict:
@@ -24,9 +67,9 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
     actual_report_sha256 = hashlib.sha256(snapshot).hexdigest()
     if report_sha256 is not None and report_sha256 != actual_report_sha256:
         raise ValueError("Report differs from the separately supplied evidence digest")
-    results = json.loads(snapshot.decode("utf-8"))
+    results = _strict_json(snapshot)
     mismatch = "Predictions or policy manifest differ from the committed evidence digest"
-    frozen = json.loads(verified_bytes(freeze, results["freeze_sha256"], mismatch).decode("utf-8"))
+    frozen = _strict_json(verified_bytes(freeze, results["freeze_sha256"], mismatch))
     expected_arms = set(frozen["benchmarks"]) | {"amount_first", "relative_amount_first"}
     if set(results["arms"]) != expected_arms:
         raise ValueError("Report arms differ from the frozen benchmark and ranking baselines")
@@ -46,9 +89,12 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 or (days < low).any() or (days >= high).any()
                 or (days[1:] < days[:-1]).any() or (row_ids[1:] <= row_ids[:-1]).any()):
             raise ValueError("Prediction arrays must retain the declared final partition, chronological order and binary labels")
-        if int(labels.sum()) != results["final_fraud_labels"]:
+        if (type(results["final_fraud_labels"]) is not int
+                or int(labels.sum()) != results["final_fraud_labels"]):
             raise ValueError("Frozen prediction and label row counts differ from the benchmark aggregate")
-        if "final_days" in results and results["final_days"] != [int(days[0]), int(days[-1])]:
+        if "final_days" in results and (type(results["final_days"]) is not list
+                or results["final_days"] != [int(days[0]), int(days[-1])]
+                or any(type(day) is not int for day in results["final_days"])):
             raise ValueError("Prediction day bounds differ from the benchmark aggregate")
         # Final scenario codes are outcomes, never ranking or threshold inputs.
         scenario = records["scenario"] if "scenario" in records.files else None
@@ -94,7 +140,7 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 selected = daily_mask(order, counts, k)
                 observed = confusion(labels, selected)
                 expected = arm["daily_capacity"][capacity]
-                if any(observed[key] != expected[key] for key in keys):
+                if not _matches_metrics(observed, expected, keys):
                     raise ValueError(f"Daily queue comparison differs for {name} at {capacity}")
                 comparisons += 1
                 if capacity == "50" and any(scenario_claims):
@@ -109,7 +155,7 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             if name in frozen["benchmarks"]:
                 for policy, threshold in frozen["benchmarks"][name]["thresholds"].items():
                     observed = confusion(labels, threshold_mask(scores, threshold))
-                    if any(observed[key] != arm["thresholds"][policy][key] for key in keys):
+                    if not _matches_metrics(observed, arm["thresholds"][policy], keys):
                         raise ValueError(f"Threshold comparison differs for {name} under {policy}")
                     comparisons += 1
             # Source validation establishes chronological row IDs; the archive
@@ -123,14 +169,14 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                     selected = np.zeros(n, dtype=bool)
                     selected[ranked[:int(capacity)]] = True
                     observed = confusion(labels, selected)
-                    if any(observed[key] != expected[key] for key in keys):
+                    if not _matches_metrics(observed, expected, keys):
                         raise ValueError(f"Retrospective comparison differs for {name} at {capacity}")
                     retrospective_comparisons += 1
             if name in streaming_arms:
                 cut = frozen["benchmarks"][name]["thresholds"]["validation_f1"]
                 selected = chronological_cap(threshold_mask(scores, cut), row_ids, row_ids, days, 50)
                 observed = confusion(labels, selected)
-                if any(observed[key] != arm[streaming][key] for key in keys):
+                if not _matches_metrics(observed, arm[streaming], keys):
                     raise ValueError(f"Streaming comparison differs for {name}")
                 streaming_comparisons += 1
             outcomes[name] = arm["daily_capacity"]["50"]["tp"]
