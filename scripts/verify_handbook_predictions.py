@@ -12,6 +12,7 @@ import numpy as np
 from research_pipeline.handbook_data import ROLE_RANGES, SNAPSHOT_LIMIT, SOURCE_ROWS, verified_bytes
 from research_pipeline.handbook_metrics import chronological_cap, confusion, daily_mask, rank_order, threshold_mask
 from research_pipeline.handbook_prediction_archive import preflight_predictions
+from research_pipeline.handbook_random_replay import verify_random_review
 
 
 
@@ -116,6 +117,7 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
         if streaming_arms and streaming_arms != expected_streaming:
             raise ValueError("Streaming claims must cover exactly the frozen validation-F1 arms")
         _, counts = np.unique(days, return_counts=True)
+        random_policies = verify_random_review(results, labels, days)
         comparisons = 0
         scenario_arms = 0
         retrospective_comparisons = 0
@@ -183,7 +185,8 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             "report_digest_matched": report_sha256 is not None,
             "scenario_vector_checked": scenario is not None, "verified_scenario_arms": scenario_arms,
             "verified_retrospective_comparisons": retrospective_comparisons,
-            "verified_streaming_arms": streaming_comparisons}
+            "verified_streaming_arms": streaming_comparisons,
+            "verified_random_review_policies": random_policies}
 
 
 if __name__ == "__main__":

@@ -1,0 +1,7 @@
+# Random-review replay integration — December 19, 2026
+
+Current main cf97e29e0bc24098f765ea6feb1d5ed11c30dfc5, tree b5ed302f9bace4ffa0f4a5180823e4d6b30df8fc; existing PR #10 parent 0340766d017bdd977ba2159b91cd24d129a36992. Prior PR #10 hosted run 49850018391 completed Linux and Windows successfully, but scanner result absent. Main has independently merged strict JSON and metric type validation (#11), followed by README #12. This integration retains all main files and all three original PR #10 added blobs. The only verifier delta is the same three random-baseline integration hunks, applied to the current strict parser. No changes to frozen results, thresholds, datasets, models, dependencies, or workflow.
+
+Local independent rational oracle: exact helper blob 702dabb65fc6ef612ca3602a26c20aebe3de723f matched git hash-object. Python 3.13.5, NumPy 2.3.5; python -B test_random_oracle.py passed one method (100 generated synthetic day groups, 500 policy comparisons and 300 perturbed expectation rejections). Test now retained as tests/test_handbook_random_oracle.py. This is helper-level validation, not a full locked checkout or restricted prediction replay. Direct Git DNS unavailable. Browser originating context unavailable; Render workspace unselected. No deployment change. Exact integrated hosted CI and scanner still required. No real transaction data or model fitting.
+
+Next: inspect exact branch CI and GitGuardian, then merge only on complete release gates. Static dashboard unchanged. No private compute, paid resource or access expansion requested.
