@@ -123,6 +123,43 @@ def _verify_ranking_scalars(labels, scores, claim):
             raise ValueError(f"Ranking comparison differs for {key}")
 
 
+def _calibration_metrics(labels, scores):
+    """Recompute the producer's binary Brier score and ten fixed-width bins."""
+    probabilities = scores.astype(np.float64)
+    bins = np.minimum((10 * probabilities).astype(np.int64), 9)
+    counts = np.bincount(bins, minlength=10)
+    predicted = np.bincount(bins, weights=probabilities, minlength=10)
+    observed = np.bincount(bins, weights=labels, minlength=10)
+    return {"brier_score": float(np.mean((probabilities - labels) ** 2)),
+            "ece_10_equal_width_bins": float(np.abs(predicted - observed).sum() / len(labels)),
+            "calibration_bins": [{"count": int(count),
+                                  "mean_probability": float(pred / count) if count else None,
+                                  "observed_fraud_rate": float(seen / count) if count else None}
+                                 for count, pred, seen in zip(counts, predicted, observed, strict=True)]}
+
+
+def _verify_calibration(labels, scores, claim):
+    def matches(value, expected):
+        if expected is None:
+            return value is None
+        return (type(value) in (int, float) and 0 <= value <= 1
+                and math.isclose(value, expected, rel_tol=0, abs_tol=1e-12))
+
+    expected = _calibration_metrics(labels, scores)
+    for key in ("brier_score", "ece_10_equal_width_bins"):
+        if not matches(claim.get(key), expected[key]):
+            raise ValueError(f"Calibration comparison differs for {key}")
+    bins = claim.get("calibration_bins")
+    if not isinstance(bins, list) or len(bins) != 10:
+        raise ValueError("Calibration must retain ten bins")
+    for actual, wanted in zip(bins, expected["calibration_bins"], strict=True):
+        if (not isinstance(actual, dict) or actual.keys() != wanted.keys()
+                or type(actual["count"]) is not int or actual["count"] != wanted["count"]
+                or any(not matches(actual[key], wanted[key])
+                       for key in ("mean_probability", "observed_fraud_rate"))):
+            raise ValueError("Calibration bin differs from frozen probabilities")
+
+
 def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None) -> dict:
     # A supplied digest must come from a separately trusted evidence record.
     # Read, hash and parse the same bounded bytes, not the mutable path twice.
@@ -191,6 +228,20 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
         ranking_arms = {name for name, arm in results["arms"].items() if "ranking" in arm}
         if ranking_arms and ranking_arms != expected_arms:
             raise ValueError("Ranking claims must cover every arm")
+        # Only the frozen producer's calibrated arms may assert probability metrics.
+        calibrated_arms = set()
+        for name, entry in frozen["benchmarks"].items():
+            flag = entry.get("calibrated", False)
+            if type(flag) is not bool:
+                raise ValueError("Invalid frozen calibration flag")
+            if flag:
+                calibrated_arms.add(name)
+        calibration_fields = {"brier_score", "ece_10_equal_width_bins", "calibration_bins"}
+        claimed_calibration = {name for name, arm in results["arms"].items()
+                               if isinstance(arm.get("ranking"), dict)
+                               and calibration_fields.intersection(arm["ranking"])}
+        if claimed_calibration != calibrated_arms:
+            raise ValueError("Calibration claims differ from frozen calibrated arms")
         outcomes = {}
         keys = ("eligible", "positive_labels", "alerts", "tp", "fp", "fn", "tn", "precision", "recall", "f1", "fpr", "fnr")
         for name, arm in results["arms"].items():
@@ -212,6 +263,8 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 scores = scores.astype(np.int64)
             if name in ranking_arms:
                 _verify_ranking_scalars(labels, scores, arm["ranking"])
+            if name in calibrated_arms:
+                _verify_calibration(labels, scores, arm["ranking"])
             order = rank_order(scores, row_ids, row_ids, days)
             for capacity in ("25", "50", "100", "200", "0_5_percent"):
                 k = int(capacity) if capacity.isdigit() else counts * 50 // 10_000
@@ -259,7 +312,9 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 streaming_comparisons += 1
             outcomes[name] = arm["daily_capacity"]["50"]["tp"]
     rates, costs = _verify_derived_workload(results["arms"], frozen["benchmarks"], expected_streaming)
-    return {"verified_ranking_scalar_comparisons": 2 * len(ranking_arms),
+    return {"verified_calibration_arms": len(calibrated_arms),
+            "verified_calibration_bins": 10 * len(calibrated_arms),
+            "verified_ranking_scalar_comparisons": 2 * len(ranking_arms),
             "verified_alert_rate_comparisons": rates, "verified_hypothetical_cost_scenarios": costs,
             "verified_comparisons": comparisons, "final_rows": n, "final_fraud_labels": int(labels.sum()),
             "fraud_found_at_daily_50": outcomes, "report_sha256": actual_report_sha256,
