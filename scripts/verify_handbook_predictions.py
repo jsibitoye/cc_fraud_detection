@@ -160,6 +160,90 @@ def _verify_calibration(labels, scores, claim):
             raise ValueError("Calibration bin differs from frozen probabilities")
 
 
+def _block_uncertainty(labels, days, row_ids, scores, benchmarks):
+    """Replay the fixed paired seven-day block sensitivity experiment."""
+    pairs = {
+        "B_random_oversampling": ("logistic-b", "logistic-b-ros"),
+        "B_numeric_smote": ("logistic-b", "logistic-b-smote"),
+        "E_random_oversampling_1701": ("logistic-e", "logistic-e-ros"),
+        **{f"E_random_oversampling_{seed}": (f"logistic-e-none-{seed}", f"logistic-e-ros-{seed}")
+           for seed in (1703, 1704)},
+    }
+    required = {name for pair in pairs.values() for name in pair}
+    if not required <= scores.keys() or not required <= benchmarks.keys():
+        raise ValueError("Block uncertainty requires the frozen treatment arms")
+    weeks = (days.astype(np.int64) - int(days[0])) // 7
+    n = int(weeks.max()) + 1
+    draws = np.random.default_rng(1705).integers(n, size=(2000, n))
+    positives = labels.astype(bool)
+    groups = [weeks == i for i in range(n)]
+
+    def interval(values):
+        valid = sorted(float(v) for v in values if np.isfinite(v))
+        if len(valid) < 1900:
+            return None
+        result = []
+        for q in (.025, .975):
+            position = q * (len(valid) - 1)
+            lo = int(position)
+            hi = min(lo + 1, len(valid) - 1)
+            result.append(valid[lo] + (position - lo) * (valid[hi] - valid[lo]))
+        return result
+
+    def f1(name, policy):
+        thresholds = benchmarks[name]["thresholds"]
+        if policy not in thresholds:
+            raise ValueError("Block uncertainty requires both frozen threshold policies")
+        selected = threshold_mask(scores[name], thresholds[policy])
+        tp = np.array([np.count_nonzero(group & selected & positives) for group in groups])
+        denom = np.array([np.count_nonzero(group & selected) + np.count_nonzero(group & positives)
+                          for group in groups])
+        d = denom[draws].sum(axis=1)
+        sampled = np.divide(2 * tp[draws].sum(axis=1), d,
+                            out=np.full(len(draws), np.nan), where=d != 0)
+        point = float(2 * tp.sum() / denom.sum()) if denom.sum() else float("nan")
+        return point, sampled
+
+    contrasts = {}
+    for key, (base, treated) in pairs.items():
+        a, sa = f1(treated, "fixed_0_50")
+        b, sb = f1(base, "fixed_0_50")
+        c, sc = f1(treated, "validation_f1")
+        d, sd = f1(base, "validation_f1")
+        contrasts[key] = {"fixed_advantage": a-b, "tuned_advantage": c-d,
+                          "attenuation": a-b-c+d, "attenuation_interval_95": interval(sa-sb-sc+sd)}
+    _, counts = np.unique(days, return_counts=True)
+    def weekly_found(name):
+        selected = daily_mask(rank_order(scores[name], row_ids, row_ids, days), counts, 50)
+        return np.array([np.count_nonzero(group & selected & positives) for group in groups])
+    diff = weekly_found("logistic-e") - weekly_found("logistic-b")
+    return {"resampling_unit": "consecutive seven-day blocks; final partial block retained",
+            "resamples": 2000, "blocks": n, "seed": 1705,
+            "interpretation": "sensitivity only; repeated customers and 28-day synthetic episodes can span blocks",
+            "imbalance_contrasts": contrasts,
+            "daily_top_50_e_vs_b": {"extra_fraud_detections": float(diff.sum()),
+                                    "interval_95": interval(diff[draws].sum(axis=1))}}
+
+
+def _verify_block_claim(actual, expected):
+    if isinstance(expected, dict):
+        valid = isinstance(actual, dict) and actual.keys() == expected.keys()
+        if valid:
+            for key, value in expected.items():
+                _verify_block_claim(actual[key], value)
+    elif isinstance(expected, list):
+        valid = isinstance(actual, list) and len(actual) == len(expected)
+        if valid:
+            for item, value in zip(actual, expected, strict=True):
+                _verify_block_claim(item, value)
+    elif type(expected) is float:
+        valid = type(actual) in (int, float) and math.isclose(actual, expected, rel_tol=0, abs_tol=1e-12)
+    else:
+        valid = type(actual) is type(expected) and actual == expected
+    if not valid:
+        raise ValueError("Block uncertainty differs from frozen paired replay")
+
+
 def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None) -> dict:
     # A supplied digest must come from a separately trusted evidence record.
     # Read, hash and parse the same bounded bytes, not the mutable path twice.
@@ -243,6 +327,8 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
         if claimed_calibration != calibrated_arms:
             raise ValueError("Calibration claims differ from frozen calibrated arms")
         outcomes = {}
+        block_scores = {}
+        block_claimed = "treatment_and_ablation_uncertainty" in results
         keys = ("eligible", "positive_labels", "alerts", "tp", "fp", "fn", "tn", "precision", "recall", "f1", "fpr", "fnr")
         for name, arm in results["arms"].items():
             daily = arm.get("daily_capacity")
@@ -261,6 +347,8 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 if (scores > np.iinfo(np.int64).max).any():
                     raise ValueError(f"Unusable score vector {name}")
                 scores = scores.astype(np.int64)
+            if block_claimed and name in frozen["benchmarks"]:
+                block_scores[name] = scores
             if name in ranking_arms:
                 _verify_ranking_scalars(labels, scores, arm["ranking"])
             if name in calibrated_arms:
@@ -311,8 +399,12 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                     raise ValueError(f"Streaming comparison differs for {name}")
                 streaming_comparisons += 1
             outcomes[name] = arm["daily_capacity"]["50"]["tp"]
+        if block_claimed:
+            _verify_block_claim(results["treatment_and_ablation_uncertainty"],
+                                _block_uncertainty(labels, days, row_ids, block_scores, frozen["benchmarks"]))
     rates, costs = _verify_derived_workload(results["arms"], frozen["benchmarks"], expected_streaming)
-    return {"verified_calibration_arms": len(calibrated_arms),
+    return {"verified_block_uncertainty": block_claimed,
+            "verified_calibration_arms": len(calibrated_arms),
             "verified_calibration_bins": 10 * len(calibrated_arms),
             "verified_ranking_scalar_comparisons": 2 * len(ranking_arms),
             "verified_alert_rate_comparisons": rates, "verified_hypothetical_cost_scenarios": costs,
