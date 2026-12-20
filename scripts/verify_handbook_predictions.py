@@ -57,6 +57,44 @@ def _matches_metrics(observed, expected, keys):
     return True
 
 
+def _verify_derived_workload(arms, modeled_arms, cost_arms):
+    """Recalculate present workload rates and cost claims from replayed matrices."""
+    cost_key = "hypothetical_cost_at_validation_f1"
+    claimed_cost_arms = {name for name, arm in arms.items() if cost_key in arm}
+    if claimed_cost_arms and claimed_cost_arms != cost_arms:
+        raise ValueError("Hypothetical costs must cover exactly the frozen validation-F1 arms")
+    scenarios = ([1, 0, 20], [1, 2, 100], [1, 5, 500])
+    rates = costs = 0
+    for name, arm in arms.items():
+        matrices = list(arm["daily_capacity"].values())
+        if name in modeled_arms:
+            matrices.extend(arm["thresholds"].values())
+        matrices.extend(arm.get("retrospective_whole_period", {}).values())
+        if "stream_first_50_at_validation_threshold" in arm:
+            matrices.append(arm["stream_first_50_at_validation_threshold"])
+        for matrix in matrices:
+            if "alerts_per_1000" in matrix:
+                claimed = matrix["alerts_per_1000"]
+                expected = 1000 * matrix["alerts"] / matrix["eligible"]
+                if type(claimed) not in (int, float) or claimed != expected:
+                    raise ValueError("Alert workload rate differs from replayed counts")
+                rates += 1
+        if name in claimed_cost_arms:
+            claims = arm[cost_key]
+            if not isinstance(claims, list) or len(claims) != len(scenarios):
+                raise ValueError("Hypothetical costs differ from the fixed scenarios")
+            matrix = arm["thresholds"]["validation_f1"]
+            for claim, scenario in zip(claims, scenarios, strict=True):
+                total = scenario[0] * matrix["alerts"] + scenario[1] * matrix["fp"] + scenario[2] * matrix["fn"]
+                if (not isinstance(claim, dict) or claim.keys() != {"costs_investigate_false_alert_missed", "total_units"}
+                        or claim["costs_investigate_false_alert_missed"] != scenario
+                        or any(type(value) is not int for value in claim["costs_investigate_false_alert_missed"])
+                        or type(claim["total_units"]) is not int or claim["total_units"] != total):
+                    raise ValueError("Hypothetical cost differs from replayed counts or fixed scenario")
+                costs += 1
+    return rates, costs
+
+
 def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None) -> dict:
     # A supplied digest must come from a separately trusted evidence record.
     # Read, hash and parse the same bounded bytes, not the mutable path twice.
@@ -125,6 +163,13 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
         outcomes = {}
         keys = ("eligible", "positive_labels", "alerts", "tp", "fp", "fn", "tn", "precision", "recall", "f1", "fpr", "fnr")
         for name, arm in results["arms"].items():
+            daily = arm.get("daily_capacity")
+            if not isinstance(daily, dict) or daily.keys() != {"25", "50", "100", "200", "0_5_percent"}:
+                raise ValueError("Daily claims differ from the fixed capacity set")
+            if name in frozen["benchmarks"]:
+                thresholds = arm.get("thresholds")
+                if not isinstance(thresholds, dict) or thresholds.keys() != frozen["benchmarks"][name]["thresholds"].keys():
+                    raise ValueError("Threshold claims differ from the frozen policy set")
             scores = records[name]
             if (scores.shape != (n,) or scores.dtype.kind not in "fiu" or not np.isfinite(scores).all()
                     or (scores < 0).any() or (name in frozen["benchmarks"] and (scores > 1).any())):
@@ -180,7 +225,9 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                     raise ValueError(f"Streaming comparison differs for {name}")
                 streaming_comparisons += 1
             outcomes[name] = arm["daily_capacity"]["50"]["tp"]
-    return {"verified_comparisons": comparisons, "final_rows": n, "final_fraud_labels": int(labels.sum()),
+    rates, costs = _verify_derived_workload(results["arms"], frozen["benchmarks"], expected_streaming)
+    return {"verified_alert_rate_comparisons": rates, "verified_hypothetical_cost_scenarios": costs,
+            "verified_comparisons": comparisons, "final_rows": n, "final_fraud_labels": int(labels.sum()),
             "fraud_found_at_daily_50": outcomes, "report_sha256": actual_report_sha256,
             "report_digest_matched": report_sha256 is not None,
             "scenario_vector_checked": scenario is not None, "verified_scenario_arms": scenario_arms,
