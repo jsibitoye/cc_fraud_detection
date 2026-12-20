@@ -95,6 +95,31 @@ def _verify_derived_workload(arms, modeled_arms, cost_arms):
     return rates, costs
 
 
+def _verify_amount_claim(claim, key, expected):
+    """Legacy absent/null amount fields are unverified, not zero-valued claims."""
+    value = claim.get(key)
+    if value is None:
+        return 0
+    if (type(value) not in (int, float) or not 0 <= value < math.inf
+            or not math.isfinite(expected)
+            or not math.isclose(value, expected, rel_tol=1e-12, abs_tol=1e-12)):
+        raise ValueError("Fraud-labeled simulation amount differs from replayed selection")
+    return 1
+
+
+def _verify_random_amounts(results, labels, days, amounts):
+    if "random_daily_capacity" not in results:
+        return 0
+    _, inverse, counts = np.unique(days, return_inverse=True, return_counts=True)
+    comparisons = 0
+    for claim, capacity in [(results["random_daily_capacity"][str(k)], k) for k in (25, 50, 100, 200)] + [
+            (results["random_daily_0_5_percent"], counts * 50 // 10_000)]:
+        slots = np.minimum(counts, capacity)
+        expected = float((amounts * labels * (slots[inverse] / counts[inverse])).sum())
+        comparisons += _verify_amount_claim(claim, "expected_fraud_amount_simulation_units", expected)
+    return comparisons
+
+
 def _ranking_scalars(labels, scores):
     """Threshold-group AP and pairwise tie-adjusted ROC AUC, without fitting."""
     positives = int(labels.sum())
@@ -330,6 +355,16 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             raise ValueError("Streaming claims must cover exactly the frozen validation-F1 arms")
         _, counts = np.unique(days, return_counts=True)
         random_policies = verify_random_review(results, labels, days)
+        # The producer stores the original TX_AMOUNT vector as amount_first.
+        amounts = records["amount_first"].astype(np.float64)
+        if not np.isfinite(amounts).all() or (amounts < 0).any():
+            raise ValueError("Unusable simulation amount vector")
+        random_amounts = _verify_random_amounts(results, labels, days, amounts)
+        selected_amounts = 0
+
+        def check_amount(claim, mask):
+            return _verify_amount_claim(claim, "selected_fraud_amount_simulation_units",
+                                        float(amounts[mask & (labels != 0)].sum()))
         comparisons = 0
         scenario_arms = 0
         retrospective_comparisons = 0
@@ -392,6 +427,7 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 expected = arm["daily_capacity"][capacity]
                 if not _matches_metrics(observed, expected, keys):
                     raise ValueError(f"Daily queue comparison differs for {name} at {capacity}")
+                selected_amounts += check_amount(expected, selected)
                 comparisons += 1
                 if capacity == "50" and any(scenario_claims):
                     actual = {str(code): {"eligible_fraud": int((scenario == code).sum()),
@@ -404,9 +440,11 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                     scenario_arms += 1
             if name in frozen["benchmarks"]:
                 for policy, threshold in frozen["benchmarks"][name]["thresholds"].items():
-                    observed = confusion(labels, threshold_mask(scores, threshold))
+                    selected = threshold_mask(scores, threshold)
+                    observed = confusion(labels, selected)
                     if not _matches_metrics(observed, arm["thresholds"][policy], keys):
                         raise ValueError(f"Threshold comparison differs for {name} under {policy}")
+                    selected_amounts += check_amount(arm["thresholds"][policy], selected)
                     comparisons += 1
             # Source validation establishes chronological row IDs; the archive
             # omits elapsed seconds, so IDs preserve that ordering and its ties.
@@ -421,6 +459,7 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                     observed = confusion(labels, selected)
                     if not _matches_metrics(observed, expected, keys):
                         raise ValueError(f"Retrospective comparison differs for {name} at {capacity}")
+                    selected_amounts += check_amount(expected, selected)
                     retrospective_comparisons += 1
             if name in streaming_arms:
                 cut = frozen["benchmarks"][name]["thresholds"]["validation_f1"]
@@ -428,13 +467,16 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 observed = confusion(labels, selected)
                 if not _matches_metrics(observed, arm[streaming], keys):
                     raise ValueError(f"Streaming comparison differs for {name}")
+                selected_amounts += check_amount(arm[streaming], selected)
                 streaming_comparisons += 1
             outcomes[name] = arm["daily_capacity"]["50"]["tp"]
         if block_claimed:
             _verify_block_claim(results["treatment_and_ablation_uncertainty"],
                                 _block_uncertainty(labels, days, row_ids, block_scores, frozen["benchmarks"]))
     rates, costs = _verify_derived_workload(results["arms"], frozen["benchmarks"], expected_streaming)
-    return {"verified_block_uncertainty": block_claimed,
+    return {"verified_selected_amount_comparisons": selected_amounts,
+            "verified_random_amount_comparisons": random_amounts,
+            "verified_block_uncertainty": block_claimed,
             "verified_calibration_arms": len(calibrated_arms),
             "verified_calibration_bins": 10 * len(calibrated_arms),
             "verified_ranking_scalar_comparisons": 2 * len(ranking_arms),
