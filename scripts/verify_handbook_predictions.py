@@ -95,6 +95,34 @@ def _verify_derived_workload(arms, modeled_arms, cost_arms):
     return rates, costs
 
 
+def _ranking_scalars(labels, scores):
+    """Threshold-group AP and pairwise tie-adjusted ROC AUC, without fitting."""
+    positives = int(labels.sum())
+    negatives = len(labels) - positives
+    if not positives or not negatives:
+        raise ValueError("Ranking comparisons require both outcome classes")
+    order = np.argsort(scores, kind="stable")[::-1]
+    ranked = scores[order]
+    ends = np.r_[np.flatnonzero(ranked[:-1] != ranked[1:]), len(ranked) - 1]
+    tp = np.cumsum(labels[order], dtype=np.int64)[ends]
+    fp = ends + 1 - tp
+    new_tp = np.diff(tp, prepend=0)
+    new_fp = np.diff(fp, prepend=0)
+    ap = np.sum((new_tp / positives) * (tp / (ends + 1)))
+    auc = np.sum((new_tp / positives) * ((negatives - fp + .5 * new_fp) / negatives))
+    return float(ap), float(auc)
+
+
+def _verify_ranking_scalars(labels, scores, claim):
+    if not isinstance(claim, dict):
+        raise ValueError("Ranking claims must be an object")
+    for key, expected in zip(("average_precision", "roc_auc"), _ranking_scalars(labels, scores), strict=True):
+        value = claim.get(key)
+        if (type(value) not in (int, float) or not 0 <= value <= 1
+                or not math.isclose(value, expected, rel_tol=0, abs_tol=1e-12)):
+            raise ValueError(f"Ranking comparison differs for {key}")
+
+
 def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None) -> dict:
     # A supplied digest must come from a separately trusted evidence record.
     # Read, hash and parse the same bounded bytes, not the mutable path twice.
@@ -160,6 +188,9 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
         scenario_arms = 0
         retrospective_comparisons = 0
         streaming_comparisons = 0
+        ranking_arms = {name for name, arm in results["arms"].items() if "ranking" in arm}
+        if ranking_arms and ranking_arms != expected_arms:
+            raise ValueError("Ranking claims must cover every arm")
         outcomes = {}
         keys = ("eligible", "positive_labels", "alerts", "tp", "fp", "fn", "tn", "precision", "recall", "f1", "fpr", "fnr")
         for name, arm in results["arms"].items():
@@ -179,6 +210,8 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 if (scores > np.iinfo(np.int64).max).any():
                     raise ValueError(f"Unusable score vector {name}")
                 scores = scores.astype(np.int64)
+            if name in ranking_arms:
+                _verify_ranking_scalars(labels, scores, arm["ranking"])
             order = rank_order(scores, row_ids, row_ids, days)
             for capacity in ("25", "50", "100", "200", "0_5_percent"):
                 k = int(capacity) if capacity.isdigit() else counts * 50 // 10_000
@@ -226,7 +259,8 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 streaming_comparisons += 1
             outcomes[name] = arm["daily_capacity"]["50"]["tp"]
     rates, costs = _verify_derived_workload(results["arms"], frozen["benchmarks"], expected_streaming)
-    return {"verified_alert_rate_comparisons": rates, "verified_hypothetical_cost_scenarios": costs,
+    return {"verified_ranking_scalar_comparisons": 2 * len(ranking_arms),
+            "verified_alert_rate_comparisons": rates, "verified_hypothetical_cost_scenarios": costs,
             "verified_comparisons": comparisons, "final_rows": n, "final_fraud_labels": int(labels.sum()),
             "fraud_found_at_daily_50": outcomes, "report_sha256": actual_report_sha256,
             "report_digest_matched": report_sha256 is not None,
