@@ -123,6 +123,31 @@ def _verify_ranking_scalars(labels, scores, claim):
             raise ValueError(f"Ranking comparison differs for {key}")
 
 
+def _precision_recall_curve(labels, scores):
+    """Replay the producer's increasing-threshold, at-most-256-point curve."""
+    order = np.argsort(scores, kind="stable")[::-1]
+    ranked = scores[order]
+    ends = np.r_[np.flatnonzero(ranked[:-1] != ranked[1:]), len(ranked) - 1]
+    tp = np.cumsum(labels[order], dtype=np.int64)[ends]
+    precision = np.r_[(tp / (ends + 1))[::-1], 1.0]
+    recall = np.r_[(tp / int(labels.sum()))[::-1], 0.0]
+    positions = np.unique(np.linspace(0, len(precision) - 1, min(256, len(precision)), dtype=int))
+    return {"precision": precision[positions].tolist(), "recall": recall[positions].tolist()}
+
+
+def _verify_precision_recall_curve(labels, scores, claim):
+    expected = _precision_recall_curve(labels, scores)
+    if not isinstance(claim, dict) or claim.keys() != expected.keys():
+        raise ValueError("Precision-recall curve must contain the two frozen series")
+    for key, wanted in expected.items():
+        values = claim[key]
+        if (not isinstance(values, list) or len(values) != len(wanted)
+                or any(type(value) not in (int, float) or not 0 <= value <= 1
+                       or not math.isclose(value, point, rel_tol=0, abs_tol=1e-12)
+                       for value, point in zip(values, wanted, strict=True))):
+            raise ValueError(f"Precision-recall curve differs for {key}")
+
+
 def _calibration_metrics(labels, scores):
     """Recompute the producer's binary Brier score and ten fixed-width bins."""
     probabilities = scores.astype(np.float64)
@@ -312,6 +337,10 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
         ranking_arms = {name for name, arm in results["arms"].items() if "ranking" in arm}
         if ranking_arms and ranking_arms != expected_arms:
             raise ValueError("Ranking claims must cover every arm")
+        curve_arms = {name for name, arm in results["arms"].items()
+                      if isinstance(arm.get("ranking"), dict) and "precision_recall_curve" in arm["ranking"]}
+        if curve_arms and curve_arms != expected_arms:
+            raise ValueError("Precision-recall curves must cover every arm")
         # Only the frozen producer's calibrated arms may assert probability metrics.
         calibrated_arms = set()
         for name, entry in frozen["benchmarks"].items():
@@ -351,6 +380,8 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 block_scores[name] = scores
             if name in ranking_arms:
                 _verify_ranking_scalars(labels, scores, arm["ranking"])
+            if name in curve_arms:
+                _verify_precision_recall_curve(labels, scores, arm["ranking"]["precision_recall_curve"])
             if name in calibrated_arms:
                 _verify_calibration(labels, scores, arm["ranking"])
             order = rank_order(scores, row_ids, row_ids, days)
@@ -407,6 +438,7 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             "verified_calibration_arms": len(calibrated_arms),
             "verified_calibration_bins": 10 * len(calibrated_arms),
             "verified_ranking_scalar_comparisons": 2 * len(ranking_arms),
+            "verified_precision_recall_curves": len(curve_arms),
             "verified_alert_rate_comparisons": rates, "verified_hypothetical_cost_scenarios": costs,
             "verified_comparisons": comparisons, "final_rows": n, "final_fraud_labels": int(labels.sum()),
             "fraud_found_at_daily_50": outcomes, "report_sha256": actual_report_sha256,
