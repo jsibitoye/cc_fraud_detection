@@ -316,7 +316,7 @@ def _customer_day_metrics(labels, days, customers, row_ids, scores):
     return confusion(np.asarray(outcomes, dtype=bool), np.asarray(selected, dtype=bool))
 
 
-def _source_customers(source, frozen, row_ids, days, amounts):
+def _source_customers(source, frozen, row_ids, days, amounts, *, retain_snapshot=False):
     # The source was pinned before final evaluation. No outcome column is
     # parsed here, and no model is loaded or selected during independent replay.
     from research_pipeline.handbook_data import read_predictors, split_roles
@@ -335,11 +335,13 @@ def _source_customers(source, frozen, row_ids, days, amounts):
             or not np.array_equal(final["TX_TIME_DAYS"].to_numpy(), days)
             or not np.array_equal(final["TX_AMOUNT"].to_numpy(), amounts)):
         raise ValueError("Customer-day source does not match the frozen final prediction cohort")
-    return final["CUSTOMER_ID"].to_numpy(copy=True)
+    return final["CUSTOMER_ID"].to_numpy(copy=True), snapshot if retain_snapshot else None
 
 
 def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None,
-           source: Path | None = None) -> dict:
+           source: Path | None = None, verify_source_outcomes: bool = False) -> dict:
+    if verify_source_outcomes and source is None:
+        raise ValueError("Source outcome verification requires an authorized original source")
     # A supplied digest must come from a separately trusted evidence record.
     # Read, hash and parse the same bounded bytes, not the mutable path twice.
     with report.open("rb") as stream:
@@ -426,7 +428,9 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             raise ValueError("Customer-day claims must cover every arm")
         if source is not None and customer_arms != expected_arms:
             raise ValueError("Source-backed customer-day replay requires every customer-day claim")
-        customers = _source_customers(source, frozen, row_ids, days, amounts) if source is not None else None
+        customers, source_snapshot = (_source_customers(source, frozen, row_ids, days, amounts,
+                                                        retain_snapshot=verify_source_outcomes)
+                                      if source is not None else (None, None))
         random_amounts = _verify_random_amounts(results, labels, days, amounts)
         selected_amounts = 0
 
@@ -547,7 +551,22 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             _verify_block_claim(results["treatment_and_ablation_uncertainty"],
                                 _block_uncertainty(labels, days, row_ids, block_scores, frozen["benchmarks"]))
     rates, costs = _verify_derived_workload(results["arms"], frozen["benchmarks"], expected_streaming)
-    return {"verified_customer_review_arms": len(customer_arms) if customers is not None else 0,
+    # Outcome access is explicit, after all existing frozen-policy and score
+    # comparisons, and uses the same verified source bytes as the predictors.
+    if verify_source_outcomes:
+        from research_pipeline.handbook_data import read_outcomes
+
+        source_outcomes = read_outcomes(source_snapshot)
+        if len(source_outcomes) <= int(row_ids[-1]):
+            raise ValueError("Source outcomes do not cover the frozen cohort")
+        final_outcomes = source_outcomes.iloc[row_ids.astype(np.int64)]
+        if not np.array_equal(final_outcomes["TX_FRAUD"].to_numpy(), labels):
+            raise ValueError("Frozen prediction labels differ from original source outcomes")
+        if scenario is not None and not np.array_equal(final_outcomes["TX_FRAUD_SCENARIO"].to_numpy(), scenario):
+            raise ValueError("Frozen prediction scenario codes differ from original source outcomes")
+    return {"verified_source_outcome_rows": n if verify_source_outcomes else 0,
+            "source_scenarios_verified": verify_source_outcomes and scenario is not None,
+            "verified_customer_review_arms": len(customer_arms) if customers is not None else 0,
             "unverified_customer_review_arms": len(customer_arms) if customers is None else 0,
             "verified_selected_amount_comparisons": selected_amounts,
             "verified_random_amount_comparisons": random_amounts,
@@ -573,6 +592,8 @@ if __name__ == "__main__":
     parser.add_argument("--freeze", required=True, type=Path)
     parser.add_argument("--report-sha256", help="SHA-256 from a separately trusted report record; omit for unanchored replay")
     parser.add_argument("--source", type=Path, help="Authorized original Handbook CSV for customer-day replay; optional")
+    parser.add_argument("--verify-source-outcomes", action="store_true",
+                        help="Also compare frozen final labels and available scenario codes to the authorized source after replay")
     args = parser.parse_args()
     print(json.dumps(verify(args.predictions, args.report, args.freeze, report_sha256=args.report_sha256,
-                            source=args.source), indent=2))
+                            source=args.source, verify_source_outcomes=args.verify_source_outcomes), indent=2))
