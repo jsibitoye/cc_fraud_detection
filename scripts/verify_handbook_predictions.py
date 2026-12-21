@@ -316,7 +316,29 @@ def _customer_day_metrics(labels, days, customers, row_ids, scores):
     return confusion(np.asarray(outcomes, dtype=bool), np.asarray(selected, dtype=bool))
 
 
-def _source_customers(source, frozen, row_ids, days, amounts, *, retain_snapshot=False):
+def _relative_amount_scores(customers, days, amounts, selected):
+    """Rebuild the frozen prior-seven-day comparator without labels or models.
+
+    The source reader bounds entity IDs and days. Keep all source rows in
+    the history, including duplicate fingerprints excluded from scoring.
+    Preserve the producer's binary64 daily accumulation and prefix order.
+    """
+    shape = (int(customers.max()) + 1, int(days.max()) + 2)
+    counts = np.zeros(shape, dtype=np.int64)
+    totals = np.zeros(shape, dtype=np.float64)
+    np.add.at(counts, (customers, days + 1), 1)
+    np.add.at(totals, (customers, days + 1), amounts)
+    np.cumsum(counts, axis=1, out=counts)
+    np.cumsum(totals, axis=1, out=totals)
+    entity, day = customers[selected], days[selected]
+    start = np.maximum(day - 7, 0)
+    count = counts[entity, day] - counts[entity, start]
+    total = totals[entity, day] - totals[entity, start]
+    average = np.divide(total, count, out=np.zeros(len(selected), dtype=np.float64), where=count > 0)
+    return amounts[selected] / (1 + average)
+
+
+def _source_customers(source, frozen, row_ids, days, amounts, relative_scores, *, retain_snapshot=False):
     # The source was pinned before final evaluation. No outcome column is
     # parsed here, and no model is loaded or selected during independent replay.
     from research_pipeline.handbook_data import read_predictors, split_roles
@@ -335,6 +357,10 @@ def _source_customers(source, frozen, row_ids, days, amounts, *, retain_snapshot
             or not np.array_equal(final["TX_TIME_DAYS"].to_numpy(), days)
             or not np.array_equal(final["TX_AMOUNT"].to_numpy(), amounts)):
         raise ValueError("Customer-day source does not match the frozen final prediction cohort")
+    expected_relative = _relative_amount_scores(frame["CUSTOMER_ID"].to_numpy(),
+        frame["TX_TIME_DAYS"].to_numpy(), frame["TX_AMOUNT"].to_numpy(dtype=np.float64), roles["final"])
+    if not np.array_equal(relative_scores, expected_relative):
+        raise ValueError("Frozen relative-amount baseline differs from the original source history")
     return final["CUSTOMER_ID"].to_numpy(copy=True), snapshot if retain_snapshot else None
 
 
@@ -429,6 +455,7 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
         if source is not None and customer_arms != expected_arms:
             raise ValueError("Source-backed customer-day replay requires every customer-day claim")
         customers, source_snapshot = (_source_customers(source, frozen, row_ids, days, amounts,
+                                                        records["relative_amount_first"],
                                                         retain_snapshot=verify_source_outcomes)
                                       if source is not None else (None, None))
         random_amounts = _verify_random_amounts(results, labels, days, amounts)
@@ -564,7 +591,8 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             raise ValueError("Frozen prediction labels differ from original source outcomes")
         if scenario is not None and not np.array_equal(final_outcomes["TX_FRAUD_SCENARIO"].to_numpy(), scenario):
             raise ValueError("Frozen prediction scenario codes differ from original source outcomes")
-    return {"verified_source_outcome_rows": n if verify_source_outcomes else 0,
+    return {"verified_source_baseline_rows": n if customers is not None else 0,
+            "verified_source_outcome_rows": n if verify_source_outcomes else 0,
             "source_scenarios_verified": verify_source_outcomes and scenario is not None,
             "verified_customer_review_arms": len(customer_arms) if customers is not None else 0,
             "unverified_customer_review_arms": len(customer_arms) if customers is None else 0,
