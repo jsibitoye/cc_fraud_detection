@@ -294,7 +294,52 @@ def _verify_block_claim(actual, expected):
         raise ValueError("Block uncertainty differs from frozen paired replay")
 
 
-def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None) -> dict:
+def _customer_day_metrics(labels, days, customers, row_ids, scores):
+    """Independent customer-day grouping; source row IDs break chronological ties."""
+    groups = {}
+    for label, day, customer, row, score in zip(labels, days, customers, row_ids, scores, strict=True):
+        key = (int(day), int(customer))
+        ranking = (-score.item(), int(row))
+        prior = groups.get(key)
+        if prior is None:
+            groups[key] = (ranking, bool(label))
+        else:
+            groups[key] = (min(prior[0], ranking), prior[1] or bool(label))
+    by_day = {}
+    for (day, _), value in groups.items():
+        by_day.setdefault(day, []).append(value)
+    outcomes, selected = [], []
+    for values in by_day.values():
+        values.sort(key=lambda value: value[0])
+        outcomes.extend(label for _, label in values)
+        selected.extend(index < 50 for index in range(len(values)))
+    return confusion(np.asarray(outcomes, dtype=bool), np.asarray(selected, dtype=bool))
+
+
+def _source_customers(source, frozen, row_ids, days, amounts):
+    # The source was pinned before final evaluation. No outcome column is
+    # parsed here, and no model is loaded or selected during independent replay.
+    from research_pipeline.handbook_data import read_predictors, split_roles
+
+    expected = frozen.get("source_sha256")
+    if not isinstance(expected, str):
+        raise ValueError("Customer-day replay requires the frozen source digest")
+    snapshot = verified_bytes(source, expected, "Customer-day source differs from the frozen digest")
+    if "source_bytes" in frozen and (type(frozen["source_bytes"]) is not int
+                                    or frozen["source_bytes"] != len(snapshot)):
+        raise ValueError("Customer-day source size differs from the freeze")
+    frame = read_predictors(snapshot)
+    roles, _ = split_roles(frame)
+    final = frame.iloc[roles["final"]]
+    if (not np.array_equal(final["TRANSACTION_ID"].to_numpy(), row_ids)
+            or not np.array_equal(final["TX_TIME_DAYS"].to_numpy(), days)
+            or not np.array_equal(final["TX_AMOUNT"].to_numpy(), amounts)):
+        raise ValueError("Customer-day source does not match the frozen final prediction cohort")
+    return final["CUSTOMER_ID"].to_numpy(copy=True)
+
+
+def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None,
+           source: Path | None = None) -> dict:
     # A supplied digest must come from a separately trusted evidence record.
     # Read, hash and parse the same bounded bytes, not the mutable path twice.
     with report.open("rb") as stream:
@@ -375,6 +420,13 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
         amounts = records["amount_first"].astype(np.float64)
         if not np.isfinite(amounts).all() or (amounts < 0).any():
             raise ValueError("Unusable simulation amount vector")
+        customer_key = "daily_50_customer_reviews"
+        customer_arms = {name for name, arm in results["arms"].items() if customer_key in arm}
+        if customer_arms and customer_arms != expected_arms:
+            raise ValueError("Customer-day claims must cover every arm")
+        if source is not None and customer_arms != expected_arms:
+            raise ValueError("Source-backed customer-day replay requires every customer-day claim")
+        customers = _source_customers(source, frozen, row_ids, days, amounts) if source is not None else None
         random_amounts = _verify_random_amounts(results, labels, days, amounts)
         selected_amounts = 0
 
@@ -435,6 +487,11 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
                 _verify_precision_recall_curve(labels, scores, arm["ranking"]["precision_recall_curve"])
             if name in calibrated_arms:
                 _verify_calibration(labels, scores, arm["ranking"])
+            if customers is not None:
+                observed = _customer_day_metrics(labels, days, customers, row_ids, scores)
+                if not _matches_metrics(observed, arm[customer_key], (*keys, "alerts_per_1000",
+                                        "selected_fraud_amount_simulation_units")):
+                    raise ValueError(f"Customer-day comparison differs for {name}")
             order = rank_order(scores, row_ids, row_ids, days)
             for capacity in ("25", "50", "100", "200", "0_5_percent"):
                 k = int(capacity) if capacity.isdigit() else counts * 50 // 10_000
@@ -490,7 +547,9 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             _verify_block_claim(results["treatment_and_ablation_uncertainty"],
                                 _block_uncertainty(labels, days, row_ids, block_scores, frozen["benchmarks"]))
     rates, costs = _verify_derived_workload(results["arms"], frozen["benchmarks"], expected_streaming)
-    return {"verified_selected_amount_comparisons": selected_amounts,
+    return {"verified_customer_review_arms": len(customer_arms) if customers is not None else 0,
+            "unverified_customer_review_arms": len(customer_arms) if customers is None else 0,
+            "verified_selected_amount_comparisons": selected_amounts,
             "verified_random_amount_comparisons": random_amounts,
             "verified_block_uncertainty": block_claimed,
             "verified_calibration_arms": len(calibrated_arms),
@@ -513,5 +572,7 @@ if __name__ == "__main__":
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--freeze", required=True, type=Path)
     parser.add_argument("--report-sha256", help="SHA-256 from a separately trusted report record; omit for unanchored replay")
+    parser.add_argument("--source", type=Path, help="Authorized original Handbook CSV for customer-day replay; optional")
     args = parser.parse_args()
-    print(json.dumps(verify(args.predictions, args.report, args.freeze, report_sha256=args.report_sha256), indent=2))
+    print(json.dumps(verify(args.predictions, args.report, args.freeze, report_sha256=args.report_sha256,
+                            source=args.source), indent=2))
