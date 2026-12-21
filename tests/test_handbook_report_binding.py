@@ -34,7 +34,7 @@ class ReportBindingTests(unittest.TestCase):
         self.record = dict(freeze_sha256=sha(self.freeze), private_prediction_sha256=sha(self.predictions),
                            final_rows=2, final_fraud_labels=1, arms={name: {
                                "daily_capacity": {**{str(k): all_rows for k in (25, 50, 100, 200)}, "0_5_percent": no_rows},
-                               "thresholds": {"fixed": threshold}} for name in names})
+                               **({"thresholds": {"fixed": threshold}} if name == "model" else {})} for name in names})
         self.write_report()
         self.expected = sha(self.report)
 

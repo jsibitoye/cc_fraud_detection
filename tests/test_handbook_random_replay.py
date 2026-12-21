@@ -107,7 +107,7 @@ class RandomReviewIntegrationTests(unittest.TestCase):
             record = dict(final_rows=2, final_fraud_labels=1, freeze_sha256=sha(freeze),
                           private_prediction_sha256=sha(prediction), arms={name: {
                               "daily_capacity": {**{str(k): all_rows for k in (25, 50, 100, 200)}, "0_5_percent": no_rows},
-                              "thresholds": {"fixed": confusion(labels, scores >= 0.5)}} for name in arms},
+                              **({"thresholds": {"fixed": confusion(labels, scores >= 0.5)}} if name == "model" else {})} for name in arms},
                           random_daily_capacity={str(k): dict(fixed) for k in (25, 50, 100, 200)},
                           random_daily_0_5_percent=none)
             report.write_text(json.dumps(record))
