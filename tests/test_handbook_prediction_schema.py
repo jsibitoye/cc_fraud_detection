@@ -29,7 +29,7 @@ class PredictionSchemaTests(unittest.TestCase):
         self.record = dict(freeze_sha256=self.sha(self.freeze), final_rows=2, final_fraud_labels=1,
                            arms={name: {"daily_capacity": {**{str(k): all_rows for k in (25, 50, 100, 200)},
                                                           "0_5_percent": no_rows},
-                                        "thresholds": {"fixed": threshold}} for name in names})
+                                        **({"thresholds": {"fixed": threshold}} if name == "model" else {})} for name in names})
 
     @staticmethod
     def sha(path):
@@ -89,7 +89,8 @@ class PredictionSchemaTests(unittest.TestCase):
         for arm in self.record["arms"].values():
             arm["daily_capacity"] = {"25": metrics(25, 1), **{str(k): metrics(26, 1) for k in (50, 100, 200)},
                                      "0_5_percent": metrics(0, 0)}
-            arm["thresholds"] = {"fixed": metrics(1, 1)}
+            if "thresholds" in arm:
+                arm["thresholds"] = {"fixed": metrics(1, 1)}
         self.assertEqual(self.replay()["verified_comparisons"], 16)
 
     def test_score_type_and_integer_bounds(self):

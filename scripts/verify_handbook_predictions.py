@@ -307,9 +307,25 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
     results = _strict_json(snapshot)
     mismatch = "Predictions or policy manifest differ from the committed evidence digest"
     frozen = _strict_json(verified_bytes(freeze, results["freeze_sha256"], mismatch))
-    expected_arms = set(frozen["benchmarks"]) | {"amount_first", "relative_amount_first"}
+    # The frozen producer emits probabilities or a null no-alert cut. A
+    # matching count cannot legitimize a boolean, out-of-range or changed
+    # fixed policy. This checks the manifest contract, not its training origin.
+    benchmarks = frozen.get("benchmarks")
+    if not isinstance(benchmarks, dict) or not benchmarks or {"amount_first", "relative_amount_first"} & benchmarks.keys():
+        raise ValueError("Invalid frozen benchmark arms")
+    for entry in benchmarks.values():
+        policies = entry.get("thresholds") if isinstance(entry, dict) else None
+        if not isinstance(policies, dict) or not policies:
+            raise ValueError("Invalid frozen threshold policies")
+        for name, cut in policies.items():
+            if (cut is not None and (type(cut) not in (int, float) or not 0 <= cut <= 1)
+                    or (name == "fixed_0_50" and cut != 0.5)):
+                raise ValueError("Invalid frozen probability threshold")
+    expected_arms = set(benchmarks) | {"amount_first", "relative_amount_first"}
     if set(results["arms"]) != expected_arms:
         raise ValueError("Report arms differ from the frozen benchmark and ranking baselines")
+    if any("thresholds" in results["arms"][name] for name in expected_arms - benchmarks.keys()):
+        raise ValueError("Ranking baselines cannot claim threshold policies")
     prediction_snapshot = verified_bytes(predictions, results["private_prediction_sha256"], mismatch)
     preflight_predictions(prediction_snapshot, expected_arms, results["final_rows"])
     with (BytesIO(prediction_snapshot) as stream,

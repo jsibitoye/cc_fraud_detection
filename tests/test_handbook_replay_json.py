@@ -33,7 +33,7 @@ class ReplayJsonTests(unittest.TestCase):
                            final_rows=2, final_fraud_labels=1, final_days=[140, 140], arms={name: {
                                "daily_capacity": {**{str(k): dict(all_rows) for k in (25, 50, 100, 200)},
                                                   "0_5_percent": dict(no_rows)},
-                               "thresholds": {"fixed": dict(threshold)}} for name in names})
+                               **({"thresholds": {"fixed": dict(threshold)}} if name == "model" else {})} for name in names})
         self.write_report()
 
     def write_report(self):

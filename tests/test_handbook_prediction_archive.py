@@ -108,7 +108,7 @@ class PredictionArchiveTests(unittest.TestCase):
                 report.write_text(json.dumps(dict(freeze_sha256=sha(freeze), private_prediction_sha256=sha(predictions),
                     final_rows=2, final_fraud_labels=1, arms={name: {"daily_capacity": {
                         **{str(k): all_rows for k in (25, 50, 100, 200)}, "0_5_percent": none},
-                        "thresholds": {"fixed": threshold}} for name in self.arms})), encoding="utf-8")
+                        **({"thresholds": {"fixed": threshold}} if name == "model" else {})} for name in self.arms})), encoding="utf-8")
                 return verify(predictions, report, freeze, report_sha256=sha(report))
             self.assertEqual(replay(self.archive())["verified_comparisons"], 16)
             vector = BytesIO()
