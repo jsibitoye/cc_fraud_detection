@@ -28,7 +28,9 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.values = np.linspace(0, 1, 300)
         np.savez_compressed(self.scores, raw=self.values, probability=self.values)
         self.recorded = {'project_revision_at_start': 'synthetic'}
-        self.thresholds = {'common_raw_0_50': .5}
+        self.thresholds = {'common_raw_0_50': .5, 'common_calibrated_0_50': .5,
+                           'validation_f1': .5, 'validation_fpr_0_001': None,
+                           'validation_fpr_0_01': .5}
         self.receipt = self.checkpoint / 'checkpoint.json'
         self.document = {'arm': list(self.arm), 'binding': self.recorded,
                          'thresholds': self.thresholds, 'artifacts': {
@@ -256,6 +258,36 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Invalid frozen JSON'):
                     self.replay()
         self.loader.assert_not_called()
+
+    def test_checkpoint_rejects_invalid_policy_contract(self):
+        original = self.thresholds.copy()
+        for invalid in ({}, {**original, 'extra': .5},
+                        {**original, 'common_raw_0_50': .4},
+                        {**original, 'common_calibrated_0_50': None},
+                        {**original, 'validation_f1': True},
+                        {**original, 'validation_fpr_0_01': 1.01},
+                        {**original, 'validation_fpr_0_001': -0.01}):
+            with self.subTest(invalid=invalid):
+                self.thresholds.clear()
+                self.thresholds.update(invalid)
+                self.reseal_scores(self.values, self.values)
+                with self.assertRaisesRegex(ValueError, 'Invalid frozen threshold policy'):
+                    self.replay()
+        self.loader.assert_not_called()
+
+    def test_recomputed_scores_reject_scalar(self):
+        values = np.full_like(self.values, .25)
+        self.reseal_scores(values, values)
+        with patch.object(replay, 'positive', return_value=np.float64(.25)):
+            with self.assertRaisesRegex(ValueError, 'Invalid replay score array'):
+                self.replay()
+
+    def test_recomputed_scores_reject_out_of_range(self):
+        values = np.zeros_like(self.values)
+        self.reseal_scores(values, values)
+        with patch.object(replay, 'positive', return_value=np.full(256, -1e-14)):
+            with self.assertRaisesRegex(ValueError, 'Invalid replay score array'):
+                self.replay()
 
     def test_bad_anchor_rejected_before_deserialization(self):
         self.anchor = '0' * 64

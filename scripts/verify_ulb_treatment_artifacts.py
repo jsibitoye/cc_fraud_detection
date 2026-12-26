@@ -60,6 +60,25 @@ def _verified_json(path, expected):
     return result
 
 
+def _validate_thresholds(policies):
+    common = {"common_raw_0_50", "common_calibrated_0_50"}
+    selected = {"validation_f1", "validation_fpr_0_001", "validation_fpr_0_01"}
+    if (not isinstance(policies, dict) or set(policies) != common | selected
+            or any(type(policies[key]) not in (int, float) or policies[key] != .5
+                   for key in common)
+            or any(value is not None and (type(value) not in (int, float)
+                   or not 0 <= value <= 1) for key, value in policies.items() if key in selected)):
+        raise ValueError("Invalid frozen threshold policy")
+
+
+def _validate_replay_scores(values, expected):
+    values = np.asarray(values)
+    if (values.shape != expected.shape or values.dtype.kind != "f"
+            or not np.isfinite(values).all() or np.any((values < 0) | (values > 1))):
+        raise ValueError("Invalid replay score array")
+    return values
+
+
 def replay(source, run, freeze_digest):
     final = _verified_json(run / "freeze.json", freeze_digest)
     expected_arms = {name_for(arm) for arm in ARMS}
@@ -82,6 +101,7 @@ def replay(source, run, freeze_digest):
             receipt = _verified_json(checkpoint / "checkpoint.json", final["arms"][name])
             if receipt["arm"] != list(arm) or receipt["binding"] != recorded:
                 raise ValueError("An existing checkpoint belongs to a different arm or study")
+            _validate_thresholds(receipt.get("thresholds"))
             # Authenticate both snapshots before deserializing the project-owned model.
             payload = _verified_artifact(checkpoint / "model.joblib",
                                          receipt["artifacts"]["model.joblib"], 64 * 1024**2)
@@ -125,11 +145,12 @@ def replay(source, run, freeze_digest):
                     sampled.append(scores[positions])
                 old_raw, old_probabilities = sampled
             state = joblib.load(io.BytesIO(payload))
+            _validate_thresholds(state.get("thresholds"))
             if tuple(state["configuration"]) != arm or state["thresholds"] != receipt["thresholds"]:
                 raise ValueError(f"Checkpoint policy metadata differs for {name}")
             values = state["scaler"].transform(matrix(sample, arm[2], state["amount_reference"]))
-            raw = positive(state["estimator"], values)
-            probability = calibrated(raw, state["calibration"])
+            raw = _validate_replay_scores(positive(state["estimator"], values), old_raw)
+            probability = _validate_replay_scores(calibrated(raw, state["calibration"]), old_probabilities)
             np.testing.assert_allclose(raw, old_raw, rtol=0, atol=1e-12)
             np.testing.assert_allclose(probability, old_probabilities, rtol=0, atol=1e-12)
             threshold_mismatches = {}
