@@ -1,0 +1,71 @@
+name: ULB artifact replay integrity
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/verify_ulb_treatment_artifacts.py'
+      - 'scripts/run_ulb_treatments.py'
+      - 'scripts/run_synthetic_timing_pilot.py'
+      - 'scripts/output_guard.py'
+      - 'research_pipeline/ulb_*.py'
+      - 'tests/test_ulb_artifact_replay_snapshots.py'
+      - 'tests/test_ulb_treatment_study.py'
+      - 'requirements-research-win-amd64.txt'
+      - 'requirements-scoring-win-amd64.txt'
+      - '.github/workflows/ulb-artifact-replay.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/verify_ulb_treatment_artifacts.py'
+      - 'scripts/run_ulb_treatments.py'
+      - 'scripts/run_synthetic_timing_pilot.py'
+      - 'scripts/output_guard.py'
+      - 'research_pipeline/ulb_*.py'
+      - 'tests/test_ulb_artifact_replay_snapshots.py'
+      - 'tests/test_ulb_treatment_study.py'
+      - 'requirements-research-win-amd64.txt'
+      - 'requirements-scoring-win-amd64.txt'
+      - '.github/workflows/ulb-artifact-replay.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ulb-artifact-replay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verified-replay:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research_pipeline
+            scripts
+            tests
+            requirements-research-win-amd64.txt
+            requirements-scoring-win-amd64.txt
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11.9'
+      - name: Install the existing hash-pinned research runtime
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-research-win-amd64.txt
+          python -m pip check
+          python -V
+          python -m pip freeze
+      - name: Verify ULB replay snapshot and treatment contracts
+        run: |
+          python -B -m unittest discover -s tests -p 'test_ulb_artifact_replay_snapshots.py' -v
+          python -B -m unittest discover -s tests -p 'test_ulb_treatment_study.py' -v
