@@ -63,14 +63,34 @@ def replay(source, run, freeze_digest):
             with zipfile.ZipFile(io.BytesIO(score_payload)) as archive:
                 if sorted(archive.namelist()) != ["probability.npy", "raw.npy"]:
                     raise ValueError(f"Invalid frozen score archive: {name}")
-            with np.load(io.BytesIO(score_payload), allow_pickle=False) as saved:
                 sampled = []
                 for key in ("raw", "probability"):
-                    scores = saved[key]
-                    if (scores.shape != (len(features),) or scores.dtype.kind != "f"
-                            or not np.isfinite(scores).all()
+                    info = archive.getinfo(f"{key}.npy")
+                    # Bound expanded data before decompression, and inspect the
+                    # NPY header before allocating or interpreting any array.
+                    invalid = f"Invalid frozen score array: {name}/{key}"
+                    if info.file_size > len(features) * 16 + 10016:
+                        raise ValueError(invalid)
+                    with archive.open(info) as member:
+                        data = member.read(info.file_size + 1)
+                    if len(data) != info.file_size:
+                        raise ValueError(invalid)
+                    stream = io.BytesIO(data)
+                    version = np.lib.format.read_magic(stream)
+                    if version == (1, 0):
+                        shape, _, dtype = np.lib.format.read_array_header_1_0(stream)
+                    elif version == (2, 0):
+                        shape, _, dtype = np.lib.format.read_array_header_2_0(stream)
+                    else:
+                        raise ValueError(invalid)
+                    if (shape != (len(features),) or dtype.kind != "f"
+                            or dtype.itemsize > 16
+                            or len(data) - stream.tell() != len(features) * dtype.itemsize):
+                        raise ValueError(invalid)
+                    scores = np.frombuffer(data, dtype=dtype, offset=stream.tell())
+                    if (not np.isfinite(scores).all()
                             or np.any((scores < 0) | (scores > 1))):
-                        raise ValueError(f"Invalid frozen score array: {name}/{key}")
+                        raise ValueError(invalid)
                     sampled.append(scores[positions])
                 old_raw, old_probabilities = sampled
             state = joblib.load(io.BytesIO(payload))

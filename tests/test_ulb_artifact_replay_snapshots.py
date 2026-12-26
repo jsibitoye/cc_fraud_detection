@@ -203,6 +203,29 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         with patch.object(replay, 'positive', side_effect=lambda _, values: np.clip(values + 1e-14, 0, 1)):
             self.assertEqual(self.replay()['artifacts_verified'], 1)
 
+    def test_authenticated_score_members_reject_trailing_bytes(self):
+        import zipfile
+        from io import BytesIO
+        # Preserve both real arrays but add data outside the declared NPY body.
+        for extra in (b"trailing", b"\x00" * 16384):
+            with self.subTest(extra=len(extra)):
+                raw = BytesIO()
+                probability = BytesIO()
+                np.save(raw, self.values, allow_pickle=False)
+                np.save(probability, self.values, allow_pickle=False)
+                with zipfile.ZipFile(self.scores, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr("raw.npy", raw.getvalue() + extra)
+                    archive.writestr("probability.npy", probability.getvalue())
+                self.document['artifacts']['scores.npz'] = self.digest(self.scores)
+                self.receipt.write_text(json.dumps(self.document))
+                freeze = json.loads(self.freeze.read_text())
+                freeze['arms'][self.name] = self.digest(self.receipt)
+                self.freeze.write_text(json.dumps(freeze))
+                self.anchor = self.digest(self.freeze)
+                with self.assertRaisesRegex(ValueError, 'Invalid frozen score array'):
+                    self.replay()
+        self.loader.assert_not_called()
+
     def test_bad_anchor_rejected_before_deserialization(self):
         self.anchor = '0' * 64
         with self.assertRaisesRegex(ValueError, 'Integrity check failed for freeze.json'):
