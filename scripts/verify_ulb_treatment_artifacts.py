@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import json
 from pathlib import Path
 import sys
 
@@ -14,14 +15,23 @@ from threadpoolctl import threadpool_limits
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, SOURCE_SHA256, calibrated, matrix, name_for, positive, receipt_for, verify, write_json,
+    ARMS, SOURCE_SHA256, calibrated, matrix, name_for, positive, write_json,
 )
-from scripts.run_ulb_treatments import binding, read_record
+from scripts.run_ulb_treatments import binding
+
+
+def _verified_artifact(path, expected, limit):
+    """Return the exact bounded bytes authenticated by the preceding digest."""
+    with path.open("rb") as stream:
+        payload = stream.read(limit + 1)
+    if (len(payload) > limit or not isinstance(expected, str)
+            or hashlib.sha256(payload).hexdigest() != expected.lower()):
+        raise ValueError(f"Integrity check failed for {path.name}")
+    return payload
 
 
 def replay(source, run, freeze_digest):
-    verify(run / "freeze.json", freeze_digest)
-    final = read_record(run / "freeze.json")
+    final = json.loads(_verified_artifact(run / "freeze.json", freeze_digest, 4 * 1024**2))
     recorded = final["binding"]
     if binding(recorded["project_revision_at_start"]) != recorded:
         raise ValueError("Runtime packages or exact scoring sources differ from the trusted freeze")
@@ -36,20 +46,22 @@ def replay(source, run, freeze_digest):
         for arm in ARMS:
             name = name_for(arm)
             checkpoint = run / name
-            verify(checkpoint / "checkpoint.json", final["arms"][name])
-            receipt = receipt_for(checkpoint, arm, recorded)
-            # Verify the same bytes that are subsequently passed to Joblib. Only project-produced artifacts are allowed.
-            with (checkpoint / "model.joblib").open("rb") as source_model:
-                payload = source_model.read(64 * 1024**2 + 1)
-            if len(payload) > 64 * 1024**2 or hashlib.sha256(payload).hexdigest() != receipt["artifacts"]["model.joblib"]:
-                raise ValueError(f"Unverified or oversized model bytes in {name}")
+            receipt = json.loads(_verified_artifact(
+                checkpoint / "checkpoint.json", final["arms"][name], 4 * 1024**2))
+            if receipt["arm"] != list(arm) or receipt["binding"] != recorded:
+                raise ValueError("An existing checkpoint belongs to a different arm or study")
+            # Authenticate both snapshots before deserializing the project-owned model.
+            payload = _verified_artifact(checkpoint / "model.joblib",
+                                         receipt["artifacts"]["model.joblib"], 64 * 1024**2)
+            score_payload = _verified_artifact(checkpoint / "scores.npz",
+                                               receipt["artifacts"]["scores.npz"], 64 * 1024**2)
             state = joblib.load(io.BytesIO(payload))
             if tuple(state["configuration"]) != arm or state["thresholds"] != receipt["thresholds"]:
                 raise ValueError(f"Checkpoint policy metadata differs for {name}")
             values = state["scaler"].transform(matrix(sample, arm[2], state["amount_reference"]))
             raw = positive(state["estimator"], values)
             probability = calibrated(raw, state["calibration"])
-            with np.load(checkpoint / "scores.npz", allow_pickle=False) as saved:
+            with np.load(io.BytesIO(score_payload), allow_pickle=False) as saved:
                 old_raw, old_probabilities = saved["raw"][positions], saved["probability"][positions]
             np.testing.assert_allclose(raw, old_raw, rtol=0, atol=1e-12)
             np.testing.assert_allclose(probability, old_probabilities, rtol=0, atol=1e-12)

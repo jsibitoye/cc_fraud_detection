@@ -1,0 +1,135 @@
+"""The trusted freeze must authenticate the very bytes consumed by replay."""
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+import pandas as pd
+
+from scripts import verify_ulb_treatment_artifacts as replay
+
+
+class ArtifactReplaySnapshotTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.run = Path(directory.name)
+        self.arm = ('logistic', 'unweighted', 'amount', 1702)
+        self.name = replay.name_for(self.arm)
+        self.checkpoint = self.run / self.name
+        self.checkpoint.mkdir()
+        self.model = self.checkpoint / 'model.joblib'
+        self.model.write_bytes(b'original synthetic model marker')
+        self.scores = self.checkpoint / 'scores.npz'
+        self.values = np.linspace(0, 1, 300)
+        np.savez_compressed(self.scores, raw=self.values, probability=self.values)
+        self.recorded = {'project_revision_at_start': 'synthetic'}
+        self.thresholds = {'common_raw_0_50': .5}
+        self.receipt = self.checkpoint / 'checkpoint.json'
+        self.document = {'arm': list(self.arm), 'binding': self.recorded,
+                         'thresholds': self.thresholds, 'artifacts': {
+                             p.name: self.digest(p) for p in (self.model, self.scores)}}
+        self.receipt.write_text(json.dumps(self.document))
+        self.freeze = self.run / 'freeze.json'
+        self.freeze.write_text(json.dumps({'binding': self.recorded, 'cohort': {},
+                                          'arms': {self.name: self.digest(self.receipt)}}))
+        self.anchor = self.digest(self.freeze)
+        cohort = SimpleNamespace(metadata=lambda: {}, final_features=lambda: pd.DataFrame({'Amount': self.values}))
+        state = {'configuration': list(self.arm), 'thresholds': self.thresholds,
+                 'scaler': SimpleNamespace(transform=lambda x: x), 'amount_reference': None,
+                 'estimator': None, 'calibration': None}
+        self.loader = self.start_patch(replay.joblib, 'load', side_effect=lambda stream: state)
+        self.start_patch(replay, 'ARMS', (self.arm,))
+        self.start_patch(replay, 'binding', return_value=self.recorded)
+        self.start_patch(replay, 'load_ulb', return_value=cohort)
+        self.start_patch(replay, 'matrix', side_effect=lambda sample, *_: sample.Amount.to_numpy())
+        self.start_patch(replay, 'positive', side_effect=lambda _, values: values)
+        self.start_patch(replay, 'calibrated', side_effect=lambda values, _: values)
+
+    def start_patch(self, target, name, *args, **kwargs):
+        p = patch.object(target, name, *args, **kwargs)
+        result = p.start()
+        self.addCleanup(p.stop)
+        return result
+
+    @staticmethod
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def replay(self):
+        return replay.replay(None, self.run, self.anchor)
+
+    def replace_after_read(self, target, replacement):
+        original = Path.open
+        fired = []
+
+        class SwapOnClose:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                return self.stream.__enter__()
+
+            def __exit__(self, *args):
+                result = self.stream.__exit__(*args)
+                with original(target, 'wb') as output:
+                    output.write(replacement)
+                fired.append(True)
+                return result
+
+        def opened(path, mode='r', *args, **kwargs):
+            stream = original(path, mode, *args, **kwargs)
+            if path == target and mode == 'rb' and not fired:
+                return SwapOnClose(stream)
+            return stream
+
+        return patch.object(Path, 'open', opened), fired
+
+    def test_valid_replay(self):
+        self.assertEqual(self.replay()['artifacts_verified'], 1)
+        self.loader.assert_called_once()
+
+    def test_freeze_path_replacement_does_not_change_verified_bytes(self):
+        swap, fired = self.replace_after_read(self.freeze, b'{}')
+        with swap:
+            self.assertEqual(self.replay()['artifacts_verified'], 1)
+        self.assertTrue(fired)
+
+    def test_checkpoint_replacement_cannot_authorize_other_model(self):
+        replacement = b'alternate synthetic model marker'
+        self.model.write_bytes(replacement)
+        self.document['artifacts']['model.joblib'] = hashlib.sha256(replacement).hexdigest()
+        swap, fired = self.replace_after_read(self.receipt, json.dumps(self.document).encode())
+        with swap, self.assertRaisesRegex(ValueError, 'Integrity check failed for model.joblib'):
+            self.replay()
+        self.assertTrue(fired)
+        self.loader.assert_not_called()
+
+    def test_score_path_replacement_does_not_change_verified_bytes(self):
+        from io import BytesIO
+        stream = BytesIO()
+        np.savez_compressed(stream, raw=1-self.values, probability=1-self.values)
+        swap, fired = self.replace_after_read(self.scores, stream.getvalue())
+        with swap:
+            self.assertEqual(self.replay()['artifacts_verified'], 1)
+        self.assertTrue(fired)
+
+    def test_changed_score_rejected_before_deserialization(self):
+        self.scores.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'Integrity check failed for scores.npz'):
+            self.replay()
+        self.loader.assert_not_called()
+
+    def test_bad_anchor_rejected_before_deserialization(self):
+        self.anchor = '0' * 64
+        with self.assertRaisesRegex(ValueError, 'Integrity check failed for freeze.json'):
+            self.replay()
+        self.loader.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
