@@ -124,6 +124,35 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
             self.replay()
         self.loader.assert_not_called()
 
+    def reseal_scores(self, raw, probability):
+        # Synthetic producer defect, not a new trust anchor for historical evidence.
+        np.savez_compressed(self.scores, raw=raw, probability=probability)
+        self.document['artifacts']['scores.npz'] = self.digest(self.scores)
+        self.receipt.write_text(json.dumps(self.document))
+        freeze = json.loads(self.freeze.read_text())
+        freeze['arms'][self.name] = self.digest(self.receipt)
+        self.freeze.write_text(json.dumps(freeze))
+        self.anchor = self.digest(self.freeze)
+
+    def test_authenticated_score_arrays_must_cover_exact_cohort(self):
+        self.reseal_scores(np.append(self.values, .5), self.values)
+        with self.assertRaisesRegex(ValueError, 'Invalid frozen score array'):
+            self.replay()
+        self.loader.assert_not_called()
+
+    def test_authenticated_unsampled_scores_must_be_finite_probabilities(self):
+        sampled = set(np.linspace(0, len(self.values) - 1, 256, dtype=np.int64))
+        omitted = next(i for i in range(len(self.values)) if i not in sampled)
+        for name, invalid in [('raw', np.nan), ('probability', np.inf),
+                              ('raw', -0.1), ('probability', 1.1)]:
+            with self.subTest(name=name, invalid=invalid):
+                arrays = {key: self.values.copy() for key in ('raw', 'probability')}
+                arrays[name][omitted] = invalid
+                self.reseal_scores(**arrays)
+                with self.assertRaisesRegex(ValueError, 'Invalid frozen score array'):
+                    self.replay()
+        self.loader.assert_not_called()
+
     def test_bad_anchor_rejected_before_deserialization(self):
         self.anchor = '0' * 64
         with self.assertRaisesRegex(ValueError, 'Integrity check failed for freeze.json'):

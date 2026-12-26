@@ -55,14 +55,24 @@ def replay(source, run, freeze_digest):
                                          receipt["artifacts"]["model.joblib"], 64 * 1024**2)
             score_payload = _verified_artifact(checkpoint / "scores.npz",
                                                receipt["artifacts"]["scores.npz"], 64 * 1024**2)
+            # The score archive must describe the entire frozen cohort, even
+            # though numerical model replay below is intentionally sampled.
+            with np.load(io.BytesIO(score_payload), allow_pickle=False) as saved:
+                sampled = []
+                for key in ("raw", "probability"):
+                    scores = saved[key]
+                    if (scores.shape != (len(features),) or scores.dtype.kind != "f"
+                            or not np.isfinite(scores).all()
+                            or np.any((scores < 0) | (scores > 1))):
+                        raise ValueError(f"Invalid frozen score array: {name}/{key}")
+                    sampled.append(scores[positions])
+                old_raw, old_probabilities = sampled
             state = joblib.load(io.BytesIO(payload))
             if tuple(state["configuration"]) != arm or state["thresholds"] != receipt["thresholds"]:
                 raise ValueError(f"Checkpoint policy metadata differs for {name}")
             values = state["scaler"].transform(matrix(sample, arm[2], state["amount_reference"]))
             raw = positive(state["estimator"], values)
             probability = calibrated(raw, state["calibration"])
-            with np.load(io.BytesIO(score_payload), allow_pickle=False) as saved:
-                old_raw, old_probabilities = saved["raw"][positions], saved["probability"][positions]
             np.testing.assert_allclose(raw, old_raw, rtol=0, atol=1e-12)
             np.testing.assert_allclose(probability, old_probabilities, rtol=0, atol=1e-12)
             threshold_mismatches = {}
