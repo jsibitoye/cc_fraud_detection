@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 from pathlib import Path
 import sys
 import zipfile
@@ -31,8 +32,39 @@ def _verified_artifact(path, expected, limit):
     return payload
 
 
+def _verified_json(path, expected):
+    """Decode only the verified producer record, rejecting ambiguous JSON."""
+    payload = _verified_artifact(path, expected, 4 * 1024**2)
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate object member")
+            result[key] = value
+        return result
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("nonfinite number")
+        return number
+
+    try:
+        result = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object,
+                            parse_float=finite_float, parse_constant=finite_float)
+        if not isinstance(result, dict):
+            raise ValueError("expected object")
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"Invalid frozen JSON: {path.name}") from exc
+    return result
+
+
 def replay(source, run, freeze_digest):
-    final = json.loads(_verified_artifact(run / "freeze.json", freeze_digest, 4 * 1024**2))
+    final = _verified_json(run / "freeze.json", freeze_digest)
+    expected_arms = {name_for(arm) for arm in ARMS}
+    if not isinstance(final.get("arms"), dict) or set(final["arms"]) != expected_arms:
+        raise ValueError("Frozen arm membership differs from the replay protocol")
     recorded = final["binding"]
     if binding(recorded["project_revision_at_start"]) != recorded:
         raise ValueError("Runtime packages or exact scoring sources differ from the trusted freeze")
@@ -47,8 +79,7 @@ def replay(source, run, freeze_digest):
         for arm in ARMS:
             name = name_for(arm)
             checkpoint = run / name
-            receipt = json.loads(_verified_artifact(
-                checkpoint / "checkpoint.json", final["arms"][name], 4 * 1024**2))
+            receipt = _verified_json(checkpoint / "checkpoint.json", final["arms"][name])
             if receipt["arm"] != list(arm) or receipt["binding"] != recorded:
                 raise ValueError("An existing checkpoint belongs to a different arm or study")
             # Authenticate both snapshots before deserializing the project-owned model.

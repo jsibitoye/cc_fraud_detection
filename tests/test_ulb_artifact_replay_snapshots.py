@@ -226,6 +226,37 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                     self.replay()
         self.loader.assert_not_called()
 
+    def test_freeze_rejects_ambiguous_membership(self):
+        freeze = json.loads(self.freeze.read_text())
+        for arms in ({**freeze['arms'], 'unexpected-arm': '0' * 64}, {}):
+            with self.subTest(arms=arms):
+                self.freeze.write_text(json.dumps({**freeze, 'arms': arms}))
+                self.anchor = self.digest(self.freeze)
+                with self.assertRaisesRegex(ValueError, 'Frozen arm membership differs'):
+                    self.replay()
+        self.loader.assert_not_called()
+
+    def test_freeze_rejects_duplicate_members(self):
+        original = self.freeze.read_text()
+        self.freeze.write_text('{"arms": {}, ' + original[1:])
+        self.anchor = self.digest(self.freeze)
+        with self.assertRaisesRegex(ValueError, 'Invalid frozen JSON'):
+            self.replay()
+        self.loader.assert_not_called()
+
+    def test_checkpoint_rejects_duplicate_and_nonfinite_members(self):
+        original = self.receipt.read_text()
+        freeze = json.loads(self.freeze.read_text())
+        for prefix in ('"thresholds": {}, ', '"seconds": NaN, ', '"seconds": 1e400, '):
+            with self.subTest(prefix=prefix):
+                self.receipt.write_text('{' + prefix + original[1:])
+                freeze['arms'][self.name] = self.digest(self.receipt)
+                self.freeze.write_text(json.dumps(freeze))
+                self.anchor = self.digest(self.freeze)
+                with self.assertRaisesRegex(ValueError, 'Invalid frozen JSON'):
+                    self.replay()
+        self.loader.assert_not_called()
+
     def test_bad_anchor_rejected_before_deserialization(self):
         self.anchor = '0' * 64
         with self.assertRaisesRegex(ValueError, 'Integrity check failed for freeze.json'):
