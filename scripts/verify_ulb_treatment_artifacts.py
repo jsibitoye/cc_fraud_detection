@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import zipfile
 
 import joblib
 import numpy as np
@@ -57,6 +58,11 @@ def replay(source, run, freeze_digest):
                                                receipt["artifacts"]["scores.npz"], 64 * 1024**2)
             # The score archive must describe the entire frozen cohort, even
             # though numerical model replay below is intentionally sampled.
+            # The producer writes exactly two uniquely named NPY members.
+            # Reject ambiguous ZIP names before NumPy resolves dictionary keys.
+            with zipfile.ZipFile(io.BytesIO(score_payload)) as archive:
+                if sorted(archive.namelist()) != ["probability.npy", "raw.npy"]:
+                    raise ValueError(f"Invalid frozen score archive: {name}")
             with np.load(io.BytesIO(score_payload), allow_pickle=False) as saved:
                 sampled = []
                 for key in ("raw", "probability"):

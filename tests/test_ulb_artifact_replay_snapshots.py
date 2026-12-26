@@ -153,6 +153,27 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                     self.replay()
         self.loader.assert_not_called()
 
+    def test_authenticated_archive_requires_exact_unique_members(self):
+        import warnings
+        import zipfile
+        for member in ("raw.npy", "unrelated.npy", "raw"):
+            with self.subTest(member=member):
+                self.reseal_scores(self.values, self.values)
+                with zipfile.ZipFile(self.scores, "a") as archive:
+                    raw = archive.read("raw.npy")
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore", UserWarning)
+                        archive.writestr(member, raw)
+                self.document['artifacts']['scores.npz'] = self.digest(self.scores)
+                self.receipt.write_text(json.dumps(self.document))
+                freeze = json.loads(self.freeze.read_text())
+                freeze['arms'][self.name] = self.digest(self.receipt)
+                self.freeze.write_text(json.dumps(freeze))
+                self.anchor = self.digest(self.freeze)
+                with self.assertRaisesRegex(ValueError, 'Invalid frozen score archive'):
+                    self.replay()
+        self.loader.assert_not_called()
+
     def test_bad_anchor_rejected_before_deserialization(self):
         self.anchor = '0' * 64
         with self.assertRaisesRegex(ValueError, 'Integrity check failed for freeze.json'):
