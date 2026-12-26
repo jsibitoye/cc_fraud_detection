@@ -88,6 +88,8 @@ def replay(source, run, freeze_digest):
                     continue
                 scores, original = (raw, old_raw) if policy == "common_raw_0_50" else (probability, old_probabilities)
                 threshold_mismatches[policy] = int(np.count_nonzero((scores >= threshold) != (original >= threshold)))
+            if any(threshold_mismatches.values()):
+                raise ValueError(f"Threshold decision mismatch for {name}: {threshold_mismatches}")
             results[name] = {"maximum_absolute_raw_score_difference": float(np.max(np.abs(raw - old_raw))),
                              "maximum_absolute_calibrated_score_difference": float(np.max(np.abs(probability - old_probabilities))),
                              "threshold_decision_mismatches": threshold_mismatches}

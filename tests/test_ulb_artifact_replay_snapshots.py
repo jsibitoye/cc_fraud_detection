@@ -174,6 +174,35 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                     self.replay()
         self.loader.assert_not_called()
 
+    def test_score_tolerance_must_not_allow_changed_threshold_decisions(self):
+        values = self.values.copy()
+        values[0] = .5
+        self.reseal_scores(values, values)
+        shifted = values.copy()
+        shifted[0] -= 5e-13
+        positions = np.linspace(0, len(values) - 1, 256, dtype=np.int64)
+        with patch.object(replay, 'positive', return_value=shifted[positions]):
+            with self.assertRaisesRegex(ValueError, 'Threshold decision mismatch'):
+                self.replay()
+
+    def test_calibrated_threshold_decisions_must_match(self):
+        self.thresholds['validation_f1'] = .5
+        self.document['thresholds'] = self.thresholds
+        values = self.values.copy()
+        values[0] = .5
+        self.reseal_scores(values, values)
+        shifted = values.copy()
+        shifted[0] -= 5e-13
+        positions = np.linspace(0, len(values) - 1, 256, dtype=np.int64)
+        with patch.object(replay, 'positive', return_value=values[positions]), \
+                patch.object(replay, 'calibrated', return_value=shifted[positions]):
+            with self.assertRaisesRegex(ValueError, 'Threshold decision mismatch'):
+                self.replay()
+
+    def test_score_tolerance_without_decision_change_remains_valid(self):
+        with patch.object(replay, 'positive', side_effect=lambda _, values: np.clip(values + 1e-14, 0, 1)):
+            self.assertEqual(self.replay()['artifacts_verified'], 1)
+
     def test_bad_anchor_rejected_before_deserialization(self):
         self.anchor = '0' * 64
         with self.assertRaisesRegex(ValueError, 'Integrity check failed for freeze.json'):
