@@ -6,6 +6,8 @@ from io import BytesIO
 import json
 import math
 from pathlib import Path
+import re
+from zipfile import ZipFile
 
 import numpy as np
 
@@ -364,8 +366,32 @@ def _source_customers(source, frozen, row_ids, days, amounts, relative_scores, *
     return final["CUSTOMER_ID"].to_numpy(copy=True), snapshot if retain_snapshot else None
 
 
+def _verify_score_commitments(snapshot, benchmarks, *, required=False):
+    """Bind archived model NPY members to the earlier producer freeze."""
+    # Legacy synthetic manifests omit both fields on every arm; partial
+    # commitments are never evidence of complete verification.
+    declared = any("scores" in arm or "scores_sha256" in arm for arm in benchmarks.values())
+    if not declared and not required:
+        return 0
+    with ZipFile(BytesIO(snapshot)) as archive:
+        for name, arm in benchmarks.items():
+            expected = arm.get("scores_sha256")
+            if (arm.get("scores") != name + ".npy" or not isinstance(expected, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", expected)):
+                raise ValueError(f"Frozen score commitment missing or invalid for {name}")
+            # Structural preflight already bounds and disambiguates the members.
+            actual = hashlib.sha256()
+            with archive.open(name + ".npy") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    actual.update(chunk)
+            if actual.hexdigest() != expected:
+                raise ValueError(f"Frozen score bytes differ for {name}")
+    return len(benchmarks)
+
+
 def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str | None = None,
-           source: Path | None = None, verify_source_outcomes: bool = False) -> dict:
+           source: Path | None = None, verify_source_outcomes: bool = False,
+           require_score_commitments: bool = False) -> dict:
     if verify_source_outcomes and source is None:
         raise ValueError("Source outcome verification requires an authorized original source")
     # A supplied digest must come from a separately trusted evidence record.
@@ -401,6 +427,8 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
         raise ValueError("Ranking baselines cannot claim threshold policies")
     prediction_snapshot = verified_bytes(predictions, results["private_prediction_sha256"], mismatch)
     preflight_predictions(prediction_snapshot, expected_arms, results["final_rows"])
+    verified_score_arms = _verify_score_commitments(
+        prediction_snapshot, benchmarks, required=require_score_commitments)
     with (BytesIO(prediction_snapshot) as stream,
           np.load(stream, allow_pickle=False) as records):
         row_ids, days, labels = (records[name] for name in ("row_ids", "days", "labels"))
@@ -591,7 +619,9 @@ def verify(predictions: Path, report: Path, freeze: Path, *, report_sha256: str 
             raise ValueError("Frozen prediction labels differ from original source outcomes")
         if scenario is not None and not np.array_equal(final_outcomes["TX_FRAUD_SCENARIO"].to_numpy(), scenario):
             raise ValueError("Frozen prediction scenario codes differ from original source outcomes")
-    return {"verified_source_baseline_rows": n if customers is not None else 0,
+    return {"verified_frozen_score_arms": verified_score_arms,
+            "unverified_frozen_score_arms": len(benchmarks) - verified_score_arms,
+            "verified_source_baseline_rows": n if customers is not None else 0,
             "verified_source_outcome_rows": n if verify_source_outcomes else 0,
             "source_scenarios_verified": verify_source_outcomes and scenario is not None,
             "verified_customer_review_arms": len(customer_arms) if customers is not None else 0,
@@ -622,6 +652,9 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path, help="Authorized original Handbook CSV for customer-day replay; optional")
     parser.add_argument("--verify-source-outcomes", action="store_true",
                         help="Also compare frozen final labels and available scenario codes to the authorized source after replay")
+    parser.add_argument("--require-score-commitments", action="store_true",
+                        help="Reject legacy manifests without exact frozen model score commitments")
     args = parser.parse_args()
     print(json.dumps(verify(args.predictions, args.report, args.freeze, report_sha256=args.report_sha256,
-                            source=args.source, verify_source_outcomes=args.verify_source_outcomes), indent=2))
+                            source=args.source, verify_source_outcomes=args.verify_source_outcomes,
+                            require_score_commitments=args.require_score_commitments), indent=2))
