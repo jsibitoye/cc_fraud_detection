@@ -71,6 +71,24 @@ def _validate_thresholds(policies):
         raise ValueError("Invalid frozen threshold policy")
 
 
+def _validate_calibration(value):
+    """Match the two calibration records emitted by the frozen producer."""
+    if not isinstance(value, dict):
+        raise ValueError("Invalid frozen calibration")
+    kind = value.get("kind")
+    fields = {"kind", "slope", "intercept"}
+    if kind == "intercept_only_nonpositive_slope":
+        fields.add("fitted_slope")
+    if (kind not in ("sigmoid", "intercept_only_nonpositive_slope") or set(value) != fields
+            or any(type(value[key]) not in (int, float)
+                   or not -sys.float_info.max <= value[key] <= sys.float_info.max
+                   for key in fields - {"kind"})
+            or (kind == "sigmoid" and value["slope"] <= 0)
+            or (kind == "intercept_only_nonpositive_slope"
+                and (value["slope"] != 0 or value["fitted_slope"] > 0))):
+        raise ValueError("Invalid frozen calibration")
+
+
 def _validate_replay_scores(values, expected):
     values = np.asarray(values)
     if (values.shape != expected.shape or values.dtype.kind != "f"
@@ -105,6 +123,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             if receipt["arm"] != list(arm) or receipt["binding"] != recorded:
                 raise ValueError("An existing checkpoint belongs to a different arm or study")
             _validate_thresholds(receipt.get("thresholds"))
+            _validate_calibration(receipt.get("calibration"))
             # Authenticate both snapshots before deserializing the project-owned model.
             payload = _verified_artifact(checkpoint / "model.joblib",
                                          receipt["artifacts"]["model.joblib"], 64 * 1024**2)
@@ -151,6 +170,9 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             _validate_thresholds(state.get("thresholds"))
             if tuple(state["configuration"]) != arm or state["thresholds"] != receipt["thresholds"]:
                 raise ValueError(f"Checkpoint policy metadata differs for {name}")
+            _validate_calibration(state.get("calibration"))
+            if state["calibration"] != receipt["calibration"]:
+                raise ValueError(f"Checkpoint calibration metadata differs for {name}")
             values = state["scaler"].transform(matrix(sample, arm[2], state["amount_reference"]))
             raw = _validate_replay_scores(positive(state["estimator"], values), old_raw)
             probability = _validate_replay_scores(calibrated(raw, state["calibration"]), old_probabilities)

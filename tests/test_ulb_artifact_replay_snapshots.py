@@ -31,9 +31,10 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.thresholds = {'common_raw_0_50': .5, 'common_calibrated_0_50': .5,
                            'validation_f1': .5, 'validation_fpr_0_001': None,
                            'validation_fpr_0_01': .5}
+        self.calibration = {'kind': 'sigmoid', 'slope': 1.0, 'intercept': 0.0}
         self.receipt = self.checkpoint / 'checkpoint.json'
         self.document = {'arm': list(self.arm), 'binding': self.recorded,
-                         'thresholds': self.thresholds, 'artifacts': {
+                         'thresholds': self.thresholds, 'calibration': self.calibration, 'artifacts': {
                              p.name: self.digest(p) for p in (self.model, self.scores)}}
         self.receipt.write_text(json.dumps(self.document))
         self.freeze = self.run / 'freeze.json'
@@ -43,7 +44,7 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         cohort = SimpleNamespace(metadata=lambda: {}, final_features=lambda: pd.DataFrame({'Amount': self.values}))
         state = {'configuration': list(self.arm), 'thresholds': self.thresholds,
                  'scaler': SimpleNamespace(transform=lambda x: x), 'amount_reference': None,
-                 'estimator': None, 'calibration': None}
+                 'estimator': None, 'calibration': dict(self.calibration)}
         self.loader = self.start_patch(replay.joblib, 'load', side_effect=lambda stream: state)
         self.start_patch(replay, 'ARMS', (self.arm,))
         self.start_patch(replay, 'binding', return_value=self.recorded)
@@ -325,6 +326,26 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         with patch.object(replay, 'load_ulb', return_value=cohort):
             with self.assertRaisesRegex(ValueError, 'Cannot verify an empty final cohort'):
                 self.replay()
+        self.loader.assert_not_called()
+
+    def test_frozen_calibration_must_match_model(self):
+        self.document['calibration'] = dict(self.calibration, intercept=1.0)
+        self.reseal_scores(self.values, self.values)
+        with self.assertRaisesRegex(ValueError, 'Checkpoint calibration metadata differs'):
+            self.replay()
+        self.loader.assert_called_once()
+
+    def test_invalid_frozen_calibration_rejected_before_loading(self):
+        for value in (None, dict(self.calibration, slope=True),
+                      dict(self.calibration, slope=0.0),
+                      dict(self.calibration, kind='unknown'),
+                      {'kind': 'intercept_only_nonpositive_slope', 'slope': 0.0,
+                       'intercept': 0.0, 'fitted_slope': 1.0}):
+            with self.subTest(value=value):
+                self.document['calibration'] = value
+                self.reseal_scores(self.values, self.values)
+                with self.assertRaisesRegex(ValueError, 'Invalid frozen calibration'):
+                    self.replay()
         self.loader.assert_not_called()
 
     def test_bad_anchor_rejected_before_deserialization(self):
