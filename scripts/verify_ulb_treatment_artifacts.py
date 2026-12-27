@@ -19,7 +19,7 @@ from threadpoolctl import threadpool_limits
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, QUOTAS, SOURCE_SHA256, calibrated, matrix, name_for, positive, write_json,
+    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, calibrated, matrix, name_for, positive, write_json,
 )
 from scripts.run_ulb_treatments import binding
 
@@ -131,12 +131,18 @@ def _arm_snapshots(run, final, arm):
     receipt = _verified_json(checkpoint / "checkpoint.json", final["arms"][name])
     if receipt["arm"] != list(arm) or receipt["binding"] != final["binding"]:
         raise ValueError("An existing checkpoint belongs to a different arm or study")
+    expected_columns = (list(ULB_FEATURES) if arm[2] == "full" else ["Amount"]
+                        if arm[2] == "amount" else ["Amount", "log1p_Amount", "fit_Amount_ecdf"])
+    if receipt.get("preprocessing_columns") != expected_columns:
+        raise ValueError("Invalid frozen preprocessing columns")
     _validate_thresholds(receipt.get("thresholds"))
     _validate_calibration(receipt.get("calibration"))
     artifacts = receipt.get("artifacts")
     if not isinstance(artifacts, dict) or set(artifacts) != {"model.joblib", "scores.npz"}:
         raise ValueError("Invalid frozen artifact membership")
     payload = _verified_artifact(checkpoint / "model.joblib", artifacts["model.joblib"], 64 * 1024**2)
+    if type(receipt.get("artifact_size_bytes")) is not int or receipt["artifact_size_bytes"] != len(payload):
+        raise ValueError("Invalid frozen model size")
     score_payload = _verified_artifact(checkpoint / "scores.npz", artifacts["scores.npz"], 64 * 1024**2)
     return receipt, payload, score_payload
 

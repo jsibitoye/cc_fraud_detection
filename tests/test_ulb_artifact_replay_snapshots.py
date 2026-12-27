@@ -35,7 +35,9 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.calibration = {'kind': 'sigmoid', 'slope': 1.0, 'intercept': 0.0}
         self.receipt = self.checkpoint / 'checkpoint.json'
         self.document = {'arm': list(self.arm), 'binding': self.recorded,
-                         'thresholds': self.thresholds, 'calibration': self.calibration, 'artifacts': {
+                         'thresholds': self.thresholds, 'calibration': self.calibration,
+                         'preprocessing_columns': ['Amount'], 'artifact_size_bytes': self.model.stat().st_size,
+                         'artifacts': {
                              p.name: self.digest(p) for p in (self.model, self.scores)}}
         self.receipt.write_text(json.dumps(self.document))
         self.freeze = self.run / 'freeze.json'
@@ -150,6 +152,22 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.anchor = self.digest(self.freeze)
         with self.assertRaisesRegex(ValueError, 'Invalid frozen artifact membership'):
             self.replay()
+        self.loader.assert_not_called()
+
+    def test_custody_rejects_false_preprocessing_columns(self):
+        self.document['preprocessing_columns'] = ['V1']
+        self.reseal_scores(self.values, self.values)
+        with self.assertRaisesRegex(ValueError, 'Invalid frozen preprocessing columns'):
+            replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    def test_custody_rejects_false_model_size(self):
+        for value in (0, True, self.model.stat().st_size + 1):
+            with self.subTest(value=value):
+                self.document['artifact_size_bytes'] = value
+                self.reseal_scores(self.values, self.values)
+                with self.assertRaisesRegex(ValueError, 'Invalid frozen model size'):
+                    replay.verify_custody(self.run, self.anchor)
         self.loader.assert_not_called()
 
     def test_valid_replay(self):
