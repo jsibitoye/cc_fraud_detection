@@ -7,6 +7,8 @@ import hashlib
 import io
 import json
 import math
+import os
+import stat
 from pathlib import Path
 import sys
 import zipfile
@@ -22,9 +24,27 @@ from research_pipeline.ulb_treatment_study import (
 from scripts.run_ulb_treatments import binding
 
 
+def _open_artifact(path):
+    """Open ordinary files only; a recovered FIFO must not block verification."""
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError(f"Not a regular artifact: {path.name}")
+
+    def opener(name, flags):
+        fd = os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError(f"Not a regular artifact: {path.name}")
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    return open(path, "rb", opener=opener)
+
+
 def _verified_artifact(path, expected, limit):
     """Return the exact bounded bytes authenticated by the preceding digest."""
-    with path.open("rb") as stream:
+    with _open_artifact(path) as stream:
         payload = stream.read(limit + 1)
     if (len(payload) > limit or not isinstance(expected, str)
             or hashlib.sha256(payload).hexdigest() != expected.lower()):

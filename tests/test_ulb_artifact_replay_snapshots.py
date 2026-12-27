@@ -1,6 +1,7 @@
 """The trusted freeze must authenticate the very bytes consumed by replay."""
 import hashlib
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -68,7 +69,7 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         return replay.replay(None, self.run, self.anchor)
 
     def replace_after_read(self, target, replacement):
-        original = Path.open
+        original = replay._open_artifact
         fired = []
 
         class SwapOnClose:
@@ -80,18 +81,34 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
 
             def __exit__(self, *args):
                 result = self.stream.__exit__(*args)
-                with original(target, 'wb') as output:
+                with target.open('wb') as output:
                     output.write(replacement)
                 fired.append(True)
                 return result
 
-        def opened(path, mode='r', *args, **kwargs):
-            stream = original(path, mode, *args, **kwargs)
-            if path == target and mode == 'rb' and not fired:
+        def opened(path):
+            stream = original(path)
+            if path == target and not fired:
                 return SwapOnClose(stream)
             return stream
 
-        return patch.object(Path, 'open', opened), fired
+        return patch.object(replay, '_open_artifact', opened), fired
+
+    def test_nonregular_artifact_rejected_before_read(self):
+        self.model.unlink()
+        self.model.mkdir()
+        with self.assertRaisesRegex(ValueError, 'Not a regular artifact'):
+            replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'POSIX FIFO required')
+    def test_fifo_artifact_rejected_before_open(self):
+        self.model.unlink()
+        os.mkfifo(self.model)
+        with patch.object(Path, 'open', side_effect=AssertionError('unexpected Path.open')), \
+                patch.object(os, 'open', side_effect=AssertionError('unexpected os.open')):
+            with self.assertRaisesRegex(ValueError, 'Not a regular artifact'):
+                replay._verified_artifact(self.model, self.anchor, 64)
 
     def test_custody_preflight_never_loads_data_or_models(self):
         with patch.object(replay, 'load_ulb', side_effect=AssertionError('data read')), \
