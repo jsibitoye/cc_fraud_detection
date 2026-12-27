@@ -79,7 +79,7 @@ def _validate_replay_scores(values, expected):
     return values
 
 
-def replay(source, run, freeze_digest):
+def replay(source, run, freeze_digest, *, full_cohort=False):
     final = _verified_json(run / "freeze.json", freeze_digest)
     expected_arms = {name_for(arm) for arm in ARMS}
     if not isinstance(final.get("arms"), dict) or set(final["arms"]) != expected_arms:
@@ -91,7 +91,10 @@ def replay(source, run, freeze_digest):
     if cohort.metadata() != final["cohort"]:
         raise ValueError("Independent replay has a different cohort")
     features = cohort.final_features()
-    positions = np.linspace(0, len(features) - 1, 256, dtype=np.int64)
+    if not len(features):
+        raise ValueError("Cannot verify an empty final cohort")
+    positions = (np.arange(len(features), dtype=np.int64) if full_cohort
+                 else np.linspace(0, len(features) - 1, min(256, len(features)), dtype=np.int64))
     sample = features.iloc[positions]
     results = {}
     with threadpool_limits(limits=1):
@@ -108,7 +111,7 @@ def replay(source, run, freeze_digest):
             score_payload = _verified_artifact(checkpoint / "scores.npz",
                                                receipt["artifacts"]["scores.npz"], 64 * 1024**2)
             # The score archive must describe the entire frozen cohort, even
-            # though numerical model replay below is intentionally sampled.
+            # when numerical model replay below uses the default fixed sample.
             # The producer writes exactly two uniquely named NPY members.
             # Reject ambiguous ZIP names before NumPy resolves dictionary keys.
             with zipfile.ZipFile(io.BytesIO(score_payload)) as archive:
@@ -166,7 +169,9 @@ def replay(source, run, freeze_digest):
                              "maximum_absolute_calibrated_score_difference": float(np.max(np.abs(probability - old_probabilities))),
                              "threshold_decision_mismatches": threshold_mismatches}
     return {"freeze_sha256": freeze_digest, "purpose": "trusted fresh-runtime artifact verification",
-            "rows_per_model": len(sample), "artifacts_verified": len(results), "row_labels_accessed": False,
+            "rows_per_model": len(sample), "cohort_rows": len(features),
+            "verification_scope": "full_cohort" if full_cohort else "fixed_sample",
+            "artifacts_verified": len(results), "row_labels_accessed": False,
             "outcomes": results, "source_runtime": recorded, "site_packages_origin": str(joblib.__file__),
             "isolated_venv": sys.prefix != sys.base_prefix}
 
@@ -177,8 +182,10 @@ def main():
     parser.add_argument("--run", required=True, type=Path)
     parser.add_argument("--trusted-project-freeze-sha256", required=True)
     parser.add_argument("--receipt", required=True, type=Path)
+    parser.add_argument("--full-cohort", action="store_true",
+                        help="Recompute every final predictor row; default is the historical fixed sample.")
     args = parser.parse_args()
-    result = replay(args.data, args.run, args.trusted_project_freeze_sha256)
+    result = replay(args.data, args.run, args.trusted_project_freeze_sha256, full_cohort=args.full_cohort)
     print(write_json(args.receipt, result))
 
 
