@@ -92,6 +92,48 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
 
         return patch.object(Path, 'open', opened), fired
 
+    def test_custody_preflight_never_loads_data_or_models(self):
+        with patch.object(replay, 'load_ulb', side_effect=AssertionError('data read')), \
+                patch.object(replay, 'binding', side_effect=AssertionError('runtime binding')):
+            result = replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+        self.assertEqual(result['arms_hash_verified'], 1)
+        self.assertEqual(result['verification_scope'], 'custody_only')
+        for key in ('model_deserialization_performed', 'score_arrays_interpreted',
+                    'runtime_binding_verified', 'source_cohort_verified', 'row_labels_accessed'):
+            self.assertIs(result[key], False)
+
+    def test_custody_preflight_rejects_missing_or_changed_model(self):
+        self.model.unlink()
+        with self.assertRaises(FileNotFoundError):
+            replay.verify_custody(self.run, self.anchor)
+        self.model.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'Integrity check failed for model.joblib'):
+            replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    def test_custody_preflight_rejects_changed_score_archive(self):
+        self.scores.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'Integrity check failed for scores.npz'):
+            replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    def test_custody_preflight_rejects_wrong_anchor(self):
+        with self.assertRaisesRegex(ValueError, 'Integrity check failed for freeze.json'):
+            replay.verify_custody(self.run, '0' * 64)
+        self.loader.assert_not_called()
+
+    def test_replay_rejects_undeclared_artifact_membership(self):
+        self.document['artifacts']['other.bin'] = '0' * 64
+        self.receipt.write_text(json.dumps(self.document))
+        freeze = json.loads(self.freeze.read_text())
+        freeze['arms'][self.name] = self.digest(self.receipt)
+        self.freeze.write_text(json.dumps(freeze))
+        self.anchor = self.digest(self.freeze)
+        with self.assertRaisesRegex(ValueError, 'Invalid frozen artifact membership'):
+            self.replay()
+        self.loader.assert_not_called()
+
     def test_valid_replay(self):
         self.assertEqual(self.replay()['artifacts_verified'], 1)
         self.loader.assert_called_once()
@@ -414,6 +456,9 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
             # Only source acquisition and runtime binding are substituted. No
             # model loader, scorer, calibrator or artifact parser is mocked.
             with patch.object(replay, 'binding', return_value=binding), patch.object(replay, 'load_ulb', return_value=cohort):
+                custody = replay.verify_custody(run, anchor)
+                self.assertEqual(custody['arms_hash_verified'], 31)
+                self.assertFalse(custody['model_deserialization_performed'])
                 report = replay.replay(None, run, anchor)
                 self.assertEqual(report['artifacts_verified'], len(ARMS))
                 self.assertEqual(report['rows_per_model'], 256)

@@ -97,11 +97,47 @@ def _validate_replay_scores(values, expected):
     return values
 
 
-def replay(source, run, freeze_digest, *, full_cohort=False):
+def _frozen_manifest(run, freeze_digest):
     final = _verified_json(run / "freeze.json", freeze_digest)
     expected_arms = {name_for(arm) for arm in ARMS}
     if not isinstance(final.get("arms"), dict) or set(final["arms"]) != expected_arms:
         raise ValueError("Frozen arm membership differs from the replay protocol")
+    return final
+
+
+def _arm_snapshots(run, final, arm):
+    name = name_for(arm)
+    checkpoint = run / name
+    receipt = _verified_json(checkpoint / "checkpoint.json", final["arms"][name])
+    if receipt["arm"] != list(arm) or receipt["binding"] != final["binding"]:
+        raise ValueError("An existing checkpoint belongs to a different arm or study")
+    _validate_thresholds(receipt.get("thresholds"))
+    _validate_calibration(receipt.get("calibration"))
+    artifacts = receipt.get("artifacts")
+    if not isinstance(artifacts, dict) or set(artifacts) != {"model.joblib", "scores.npz"}:
+        raise ValueError("Invalid frozen artifact membership")
+    payload = _verified_artifact(checkpoint / "model.joblib", artifacts["model.joblib"], 64 * 1024**2)
+    score_payload = _verified_artifact(checkpoint / "scores.npz", artifacts["scores.npz"], 64 * 1024**2)
+    return receipt, payload, score_payload
+
+
+def verify_custody(run, freeze_digest):
+    """Check recovered bytes against a trusted freeze, without data or model execution."""
+    final = _frozen_manifest(run, freeze_digest)
+    verified = []
+    for arm in ARMS:
+        _, model, scores = _arm_snapshots(run, final, arm)
+        verified.append({"arm": name_for(arm), "model_bytes": len(model), "score_bytes": len(scores)})
+        del model, scores
+    return {"freeze_sha256": freeze_digest, "purpose": "artifact custody preflight only",
+            "verification_scope": "custody_only", "arms_hash_verified": len(verified),
+            "model_deserialization_performed": False, "score_arrays_interpreted": False,
+            "runtime_binding_verified": False, "source_cohort_verified": False,
+            "row_labels_accessed": False, "arms": verified}
+
+
+def replay(source, run, freeze_digest, *, full_cohort=False):
+    final = _frozen_manifest(run, freeze_digest)
     recorded = final["binding"]
     if binding(recorded["project_revision_at_start"]) != recorded:
         raise ValueError("Runtime packages or exact scoring sources differ from the trusted freeze")
@@ -118,17 +154,8 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
     with threadpool_limits(limits=1):
         for arm in ARMS:
             name = name_for(arm)
-            checkpoint = run / name
-            receipt = _verified_json(checkpoint / "checkpoint.json", final["arms"][name])
-            if receipt["arm"] != list(arm) or receipt["binding"] != recorded:
-                raise ValueError("An existing checkpoint belongs to a different arm or study")
-            _validate_thresholds(receipt.get("thresholds"))
-            _validate_calibration(receipt.get("calibration"))
             # Authenticate both snapshots before deserializing the project-owned model.
-            payload = _verified_artifact(checkpoint / "model.joblib",
-                                         receipt["artifacts"]["model.joblib"], 64 * 1024**2)
-            score_payload = _verified_artifact(checkpoint / "scores.npz",
-                                               receipt["artifacts"]["scores.npz"], 64 * 1024**2)
+            receipt, payload, score_payload = _arm_snapshots(run, final, arm)
             # The score archive must describe the entire frozen cohort, even
             # when numerical model replay below uses the default fixed sample.
             # The producer writes exactly two uniquely named NPY members.
@@ -212,14 +239,23 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", required=True, type=Path)
+    parser.add_argument("--data", type=Path)
     parser.add_argument("--run", required=True, type=Path)
     parser.add_argument("--trusted-project-freeze-sha256", required=True)
     parser.add_argument("--receipt", required=True, type=Path)
     parser.add_argument("--full-cohort", action="store_true",
                         help="Recompute every final predictor row; default is the historical fixed sample.")
+    parser.add_argument("--custody-only", action="store_true",
+                        help="Verify recovered artifact digests without reading source data or loading models.")
     args = parser.parse_args()
-    result = replay(args.data, args.run, args.trusted_project_freeze_sha256, full_cohort=args.full_cohort)
+    if args.custody_only:
+        if args.data is not None or args.full_cohort:
+            parser.error("Custody-only preflight does not accept --data or --full-cohort")
+        result = verify_custody(args.run, args.trusted_project_freeze_sha256)
+    else:
+        if args.data is None:
+            parser.error("Model replay requires --data")
+        result = replay(args.data, args.run, args.trusted_project_freeze_sha256, full_cohort=args.full_cohort)
     print(write_json(args.receipt, result))
 
 
