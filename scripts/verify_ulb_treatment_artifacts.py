@@ -17,7 +17,7 @@ from threadpoolctl import threadpool_limits
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, SOURCE_SHA256, calibrated, matrix, name_for, positive, write_json,
+    ARMS, QUOTAS, SOURCE_SHA256, calibrated, matrix, name_for, positive, write_json,
 )
 from scripts.run_ulb_treatments import binding
 
@@ -136,6 +136,24 @@ def verify_custody(run, freeze_digest):
             "row_labels_accessed": False, "arms": verified}
 
 
+def _review_budget_mismatches(original, recomputed, seconds, keys):
+    """Compare selected row sets under the frozen producer's label-free capacity rules."""
+    periods = (seconds // 3600).astype(np.int64)
+
+    def selections(scores):
+        ranking = np.lexsort((keys, seconds, -scores))
+        choices = {f"retrospective_{k}": set(ranking[:k]) for k in QUOTAS}
+        hourly = set()
+        for period in np.unique(periods):
+            block = ranking[periods[ranking] == period]
+            hourly.update(block[:len(block) * 5 // 1000])
+        choices["hourly_5_per_1000"] = hourly
+        return choices
+
+    before, after = selections(original), selections(recomputed)
+    return {policy: len(before[policy] ^ after[policy]) for policy in before}
+
+
 def replay(source, run, freeze_digest, *, full_cohort=False):
     final = _frozen_manifest(run, freeze_digest)
     recorded = final["binding"]
@@ -150,6 +168,11 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
     positions = (np.arange(len(features), dtype=np.int64) if full_cohort
                  else np.linspace(0, len(features) - 1, min(256, len(features)), dtype=np.int64))
     sample = features.iloc[positions]
+    if full_cohort:
+        times = cohort.final_time()
+        if not times.index.equals(features.index):
+            raise ValueError("Final predictor and time row identities differ")
+        seconds, keys = times.to_numpy(), features.index.to_numpy()
     results = {}
     with threadpool_limits(limits=1):
         for arm in ARMS:
@@ -228,6 +251,11 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             results[name] = {"maximum_absolute_raw_score_difference": float(np.max(np.abs(raw - old_raw))),
                              "maximum_absolute_calibrated_score_difference": float(np.max(np.abs(probability - old_probabilities))),
                              "threshold_decision_mismatches": threshold_mismatches}
+            if full_cohort:
+                mismatches = _review_budget_mismatches(old_raw, raw, seconds, keys)
+                if any(mismatches.values()):
+                    raise ValueError(f"Review budget membership mismatch for {name}: {mismatches}")
+                results[name]["review_budget_membership_mismatches"] = mismatches
     return {"freeze_sha256": freeze_digest, "purpose": "trusted fresh-runtime artifact verification",
             "rows_per_model": len(sample), "cohort_rows": len(features),
             "calibration_rows_checked_per_model": len(features),

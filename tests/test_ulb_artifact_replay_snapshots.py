@@ -41,7 +41,8 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.freeze.write_text(json.dumps({'binding': self.recorded, 'cohort': {},
                                           'arms': {self.name: self.digest(self.receipt)}}))
         self.anchor = self.digest(self.freeze)
-        cohort = SimpleNamespace(metadata=lambda: {}, final_features=lambda: pd.DataFrame({'Amount': self.values}))
+        cohort = SimpleNamespace(metadata=lambda: {}, final_features=lambda: pd.DataFrame({'Amount': self.values}),
+                                 final_time=lambda: pd.Series(np.arange(len(self.values))))
         state = {'configuration': list(self.arm), 'thresholds': self.thresholds,
                  'scaler': SimpleNamespace(transform=lambda x: x), 'amount_reference': None,
                  'estimator': None, 'calibration': dict(self.calibration)}
@@ -366,6 +367,31 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
             self.replay()
         self.loader.assert_not_called()
 
+    def test_full_cohort_rejects_changed_budget_membership_within_tolerance(self):
+        values = np.full_like(self.values, .25)
+        self.reseal_scores(values, values)
+        changed = values.copy()
+        changed[-1] += 5e-13
+        with patch.object(replay, 'positive', return_value=changed):
+            with self.assertRaisesRegex(ValueError, 'Review budget membership mismatch'):
+                replay.replay(None, self.run, self.anchor, full_cohort=True)
+
+    def test_full_cohort_accepts_score_change_without_membership_change(self):
+        with patch.object(replay, 'positive', side_effect=lambda _, values: np.clip(values + 1e-14, 0, 1)):
+            result = replay.replay(None, self.run, self.anchor, full_cohort=True)
+        self.assertEqual(result['outcomes'][self.name]['review_budget_membership_mismatches'],
+                         {'retrospective_25': 0, 'retrospective_50': 0, 'retrospective_100': 0,
+                          'retrospective_200': 0, 'hourly_5_per_1000': 0})
+
+    def test_hourly_budget_detects_change_outside_global_budgets(self):
+        values = np.r_[np.full(200, .75), np.full(200, .25)]
+        changed = values.copy()
+        changed[-1] += 5e-13
+        seconds = np.repeat([0, 3600], 200)
+        self.assertEqual(replay._review_budget_mismatches(values, changed, seconds, np.arange(400)),
+                         {'retrospective_25': 0, 'retrospective_50': 0, 'retrospective_100': 0,
+                          'retrospective_200': 0, 'hourly_5_per_1000': 2})
+
     def test_full_cohort_receipt_reports_coverage(self):
         report = replay.replay(None, self.run, self.anchor, full_cohort=True)
         self.assertEqual(report['rows_per_model'], len(self.values))
@@ -443,7 +469,8 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
         fit, calibration, validation = (development(n) for n in (1000, 300, 300))
         final = frame(300)
         binding = {'project_revision_at_start': 'synthetic-producer-roundtrip'}
-        cohort = SimpleNamespace(metadata=lambda: {'synthetic': True}, final_features=lambda: final)
+        cohort = SimpleNamespace(metadata=lambda: {'synthetic': True}, final_features=lambda: final,
+                                 final_time=lambda: pd.Series(np.arange(len(final))))
         with TemporaryDirectory() as directory, threadpool_limits(limits=1):
             run = Path(directory)
             checkpoints = {}
