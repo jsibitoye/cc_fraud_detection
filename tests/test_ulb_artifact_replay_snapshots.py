@@ -198,7 +198,7 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         shifted[0] -= 5e-13
         positions = np.linspace(0, len(values) - 1, 256, dtype=np.int64)
         with patch.object(replay, 'positive', return_value=values[positions]), \
-                patch.object(replay, 'calibrated', return_value=shifted[positions]):
+                patch.object(replay, 'calibrated', side_effect=lambda v, _: v if len(v) == len(values) else shifted[positions]):
             with self.assertRaisesRegex(ValueError, 'Threshold decision mismatch'):
                 self.replay()
 
@@ -295,12 +295,34 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         omitted = next(i for i in range(len(self.values)) if i not in sampled)
         changed = self.values.copy()
         changed[omitted] = .9 if changed[omitted] != .9 else .1
-        self.reseal_scores(changed, self.values)
+        self.reseal_scores(changed, changed)
         # An independently authenticated but incorrect producer output can
         # evade sampled numerical replay, not an explicit full-cohort replay.
         self.assertEqual(self.replay()['artifacts_verified'], 1)
         with self.assertRaises(AssertionError):
             replay.replay(None, self.run, self.anchor, full_cohort=True)
+
+    def test_unsampled_calibration_inconsistency_rejected(self):
+        sampled = set(np.linspace(0, len(self.values) - 1, 256, dtype=np.int64))
+        omitted = next(i for i in range(len(self.values)) if i not in sampled)
+        changed = self.values.copy()
+        changed[omitted] = .9
+        self.reseal_scores(self.values, changed)
+        with self.assertRaisesRegex(ValueError, 'Frozen calibration scores differ'):
+            self.replay()
+        self.loader.assert_not_called()
+
+    def test_unsampled_calibration_decision_mismatch_rejected(self):
+        sampled = set(np.linspace(0, len(self.values) - 1, 256, dtype=np.int64))
+        omitted = next(i for i in range(len(self.values)) if i not in sampled)
+        raw = self.values.copy()
+        raw[omitted] = .5
+        changed = raw.copy()
+        changed[omitted] -= 5e-13
+        self.reseal_scores(raw, changed)
+        with self.assertRaisesRegex(ValueError, 'Frozen calibration decision mismatch'):
+            self.replay()
+        self.loader.assert_not_called()
 
     def test_full_cohort_receipt_reports_coverage(self):
         report = replay.replay(None, self.run, self.anchor, full_cohort=True)

@@ -136,7 +136,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             with zipfile.ZipFile(io.BytesIO(score_payload)) as archive:
                 if sorted(archive.namelist()) != ["probability.npy", "raw.npy"]:
                     raise ValueError(f"Invalid frozen score archive: {name}")
-                sampled = []
+                frozen_scores = []
                 for key in ("raw", "probability"):
                     info = archive.getinfo(f"{key}.npy")
                     # Bound expanded data before decompression, and inspect the
@@ -164,8 +164,19 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
                     if (not np.isfinite(scores).all()
                             or np.any((scores < 0) | (scores > 1))):
                         raise ValueError(invalid)
-                    sampled.append(scores[positions])
-                old_raw, old_probabilities = sampled
+                    frozen_scores.append(scores)
+                frozen_raw, frozen_probabilities = frozen_scores
+            # Even sampled estimator replay can check the cheap calibration
+            # relationship and calibrated decision parity on every frozen row.
+            derived = _validate_replay_scores(calibrated(frozen_raw, receipt["calibration"]),
+                                              frozen_probabilities)
+            if not np.allclose(derived, frozen_probabilities, rtol=0, atol=1e-12):
+                raise ValueError(f"Frozen calibration scores differ for {name}")
+            for policy, threshold in receipt["thresholds"].items():
+                if policy != "common_raw_0_50" and threshold is not None and np.any(
+                        (derived >= threshold) != (frozen_probabilities >= threshold)):
+                    raise ValueError(f"Frozen calibration decision mismatch for {name}: {policy}")
+            old_raw, old_probabilities = frozen_raw[positions], frozen_probabilities[positions]
             state = joblib.load(io.BytesIO(payload))
             _validate_thresholds(state.get("thresholds"))
             if tuple(state["configuration"]) != arm or state["thresholds"] != receipt["thresholds"]:
@@ -192,6 +203,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
                              "threshold_decision_mismatches": threshold_mismatches}
     return {"freeze_sha256": freeze_digest, "purpose": "trusted fresh-runtime artifact verification",
             "rows_per_model": len(sample), "cohort_rows": len(features),
+            "calibration_rows_checked_per_model": len(features),
             "verification_scope": "full_cohort" if full_cohort else "fixed_sample",
             "artifacts_verified": len(results), "row_labels_accessed": False,
             "outcomes": results, "source_runtime": recorded, "site_packages_origin": str(joblib.__file__),
