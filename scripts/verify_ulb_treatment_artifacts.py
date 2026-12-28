@@ -179,7 +179,7 @@ def _arm_snapshots(run, final, arm):
     _check_model_size(receipt, len(payload))
     score_payload = _verified_artifact(checkpoint / "scores.npz", artifacts["scores.npz"], 64 * 1024**2)
     _check_directory_identity(checkpoint, identity)
-    return receipt, payload, score_payload
+    return receipt, payload, score_payload, checkpoint, identity
 
 
 def _verified_artifact_size(path, expected, limit):
@@ -204,6 +204,7 @@ def verify_custody(run, freeze_digest):
     """Check recovered bytes against a trusted freeze, without data or model execution."""
     final, root_identity = _frozen_manifest(run, freeze_digest)
     verified = []
+    directories = {}
     for arm in ARMS:
         checkpoint, identity, receipt, artifacts = _arm_receipt(run, final, arm)
         model_size = _verified_artifact_size(checkpoint / "model.joblib", artifacts["model.joblib"], 64 * 1024**2)
@@ -211,7 +212,11 @@ def verify_custody(run, freeze_digest):
         score_size = _verified_artifact_size(checkpoint / "scores.npz", artifacts["scores.npz"], 64 * 1024**2)
         _check_directory_identity(checkpoint, identity)
         _check_directory_identity(run, root_identity)
+        directories[checkpoint] = identity
         verified.append({"arm": name_for(arm), "model_bytes": model_size, "score_bytes": score_size})
+    for checkpoint, identity in directories.items():
+        _check_directory_identity(checkpoint, identity)
+    _check_directory_identity(run, root_identity)
     return {"freeze_sha256": freeze_digest, "purpose": "artifact custody preflight only",
             "verification_scope": "custody_only", "arms_hash_verified": len(verified),
             "model_deserialization_performed": False, "score_arrays_interpreted": False,
@@ -257,11 +262,13 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             raise ValueError("Final predictor and time row identities differ")
         seconds, keys = times.to_numpy(), features.index.to_numpy()
     results = {}
+    directories = {}
     with threadpool_limits(limits=1):
         for arm in ARMS:
             name = name_for(arm)
             # Authenticate both snapshots before deserializing the project-owned model.
-            receipt, payload, score_payload = _arm_snapshots(run, final, arm)
+            receipt, payload, score_payload, checkpoint, identity = _arm_snapshots(run, final, arm)
+            directories[checkpoint] = identity
             _check_directory_identity(run, root_identity)
             # The score archive must describe the entire frozen cohort, even
             # when numerical model replay below uses the default fixed sample.
@@ -340,6 +347,8 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
                 if any(mismatches.values()):
                     raise ValueError(f"Review budget membership mismatch for {name}: {mismatches}")
                 results[name]["review_budget_membership_mismatches"] = mismatches
+    for checkpoint, identity in directories.items():
+        _check_directory_identity(checkpoint, identity)
     _check_directory_identity(run, root_identity)
     return {"freeze_sha256": freeze_digest, "purpose": "trusted fresh-runtime artifact verification",
             "rows_per_model": len(sample), "cohort_rows": len(features),

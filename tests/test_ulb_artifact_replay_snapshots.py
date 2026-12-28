@@ -210,6 +210,45 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                 self.replay()
         self.loader.assert_not_called()
 
+    @unittest.skipUnless(os.name == 'posix', 'POSIX directory identity required')
+    def test_custody_rejects_previous_arm_replaced_during_later_arm(self):
+        import shutil
+        arm = ('logistic', 'unweighted', 'amount', 1703)
+        second = self.run / replay.name_for(arm)
+        shutil.copytree(self.checkpoint, second)
+        document = dict(self.document, arm=list(arm))
+        receipt = second / 'checkpoint.json'
+        receipt.write_text(json.dumps(document))
+        frozen = json.loads(self.freeze.read_text())
+        frozen['arms'][second.name] = self.digest(receipt)
+        self.freeze.write_text(json.dumps(frozen))
+        anchor = self.digest(self.freeze)
+        original = replay._verified_json
+        def swapped(path, expected):
+            result = original(path, expected)
+            if path == receipt:
+                old = self.run / 'original-arm'
+                self.checkpoint.rename(old)
+                shutil.copytree(old, self.checkpoint)
+            return result
+        with patch.object(replay, 'ARMS', (self.arm, arm)), patch.object(replay, '_verified_json', side_effect=swapped):
+            with self.assertRaisesRegex(ValueError, 'Artifact directory identity changed'):
+                replay.verify_custody(self.run, anchor)
+        self.loader.assert_not_called()
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX directory identity required')
+    def test_replay_rejects_arm_replaced_during_model_scoring(self):
+        import shutil
+        def swapped(_, values):
+            old = self.run / 'original-arm'
+            self.checkpoint.rename(old)
+            shutil.copytree(old, self.checkpoint)
+            return values
+        with patch.object(replay, 'positive', side_effect=swapped):
+            with self.assertRaisesRegex(ValueError, 'Artifact directory identity changed'):
+                self.replay()
+        self.loader.assert_called_once()
+
     def test_custody_streams_large_artifacts(self):
         original = replay._open_artifact
         self.model.write_bytes(b'm' * (3 * 1024**2 + 17))
