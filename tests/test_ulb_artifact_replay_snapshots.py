@@ -149,6 +149,34 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 replay._verified_artifact(self.model, self.digest(target), 1024)
 
+    def test_custody_rejects_linked_run_root(self):
+        link = self.run / 'linked-root'
+        try:
+            link.symlink_to(self.run, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f'Cannot create directory symbolic link: {exc}')
+        with self.assertRaisesRegex(ValueError, 'Not a regular artifact directory'):
+            replay.verify_custody(link, self.anchor)
+        self.loader.assert_not_called()
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX descriptor identity required')
+    def test_regular_artifact_replaced_before_open_is_rejected(self):
+        target = self.run / 'replacement-model.bin'
+        target.write_bytes(self.model.read_bytes())
+        original = os.open
+        fired = []
+
+        def replace(name, flags, *args, **kwargs):
+            if not fired:
+                os.replace(target, self.model)
+                fired.append(True)
+            return original(name, flags, *args, **kwargs)
+
+        with patch.object(os, 'open', side_effect=replace):
+            with self.assertRaisesRegex(ValueError, 'Artifact identity changed'):
+                replay._verified_artifact(self.model, self.digest(self.model), 1024)
+        self.assertTrue(fired)
+
     def test_custody_streams_large_artifacts(self):
         original = replay._open_artifact
         self.model.write_bytes(b'm' * (3 * 1024**2 + 17))

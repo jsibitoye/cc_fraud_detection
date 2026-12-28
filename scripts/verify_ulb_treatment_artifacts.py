@@ -38,8 +38,11 @@ def _open_artifact(path):
     def opener(name, flags):
         fd = os.open(name, flags | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
+            opened = os.fstat(fd)
+            if not stat.S_ISREG(opened.st_mode) or _reparse_point(opened):
                 raise ValueError(f"Not a regular artifact: {path.name}")
+            if os.name == "posix" and not os.path.samestat(info, opened):
+                raise ValueError(f"Artifact identity changed: {path.name}")
             return fd
         except BaseException:
             os.close(fd)
@@ -124,6 +127,9 @@ def _validate_replay_scores(values, expected):
 
 
 def _frozen_manifest(run, freeze_digest):
+    info = run.lstat()
+    if not stat.S_ISDIR(info.st_mode) or _reparse_point(info):
+        raise ValueError(f"Not a regular artifact directory: {run.name}")
     final = _verified_json(run / "freeze.json", freeze_digest)
     expected_arms = {name_for(arm) for arm in ARMS}
     if not isinstance(final.get("arms"), dict) or set(final["arms"]) != expected_arms:
