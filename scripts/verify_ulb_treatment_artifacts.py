@@ -24,13 +24,19 @@ from research_pipeline.ulb_treatment_study import (
 from scripts.run_ulb_treatments import binding
 
 
+def _reparse_point(info):
+    return bool(getattr(info, "st_file_attributes", 0)
+                & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
 def _open_artifact(path):
-    """Open ordinary files only; a recovered FIFO must not block verification."""
-    if not stat.S_ISREG(path.stat().st_mode):
+    """Reject linked and nonregular artifact leaves before reading their bytes."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or _reparse_point(info):
         raise ValueError(f"Not a regular artifact: {path.name}")
 
     def opener(name, flags):
-        fd = os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
+        fd = os.open(name, flags | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError(f"Not a regular artifact: {path.name}")
@@ -128,6 +134,9 @@ def _frozen_manifest(run, freeze_digest):
 def _arm_receipt(run, final, arm):
     name = name_for(arm)
     checkpoint = run / name
+    info = checkpoint.lstat()
+    if not stat.S_ISDIR(info.st_mode) or _reparse_point(info):
+        raise ValueError(f"Not a regular artifact directory: {name}")
     receipt = _verified_json(checkpoint / "checkpoint.json", final["arms"][name])
     if receipt["arm"] != list(arm) or receipt["binding"] != final["binding"]:
         raise ValueError("An existing checkpoint belongs to a different arm or study")

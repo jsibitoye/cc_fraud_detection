@@ -112,6 +112,43 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Not a regular artifact'):
                 replay._verified_artifact(self.model, self.anchor, 64)
 
+    def test_custody_rejects_linked_model(self):
+        target = self.run / 'separate-model.bin'
+        self.model.rename(target)
+        try:
+            self.model.symlink_to(target)
+        except OSError as exc:
+            self.skipTest(f'Cannot create symbolic link: {exc}')
+        with self.assertRaisesRegex(ValueError, 'Not a regular artifact'):
+            replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    def test_custody_rejects_linked_arm_directory(self):
+        target = self.run / 'separate-arm'
+        self.checkpoint.rename(target)
+        try:
+            self.checkpoint.symlink_to(target, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f'Cannot create directory symbolic link: {exc}')
+        with self.assertRaisesRegex(ValueError, 'Not a regular artifact directory'):
+            replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    @unittest.skipUnless(hasattr(os, 'O_NOFOLLOW'), 'Native no-follow open required')
+    def test_artifact_replaced_by_link_before_open_is_rejected(self):
+        target = self.run / 'separate-model.bin'
+        target.write_bytes(self.model.read_bytes())
+        original = os.open
+
+        def replace(name, flags, *args, **kwargs):
+            self.model.unlink()
+            self.model.symlink_to(target)
+            return original(name, flags, *args, **kwargs)
+
+        with patch.object(os, 'open', side_effect=replace):
+            with self.assertRaises(OSError):
+                replay._verified_artifact(self.model, self.digest(target), 1024)
+
     def test_custody_streams_large_artifacts(self):
         original = replay._open_artifact
         self.model.write_bytes(b'm' * (3 * 1024**2 + 17))
