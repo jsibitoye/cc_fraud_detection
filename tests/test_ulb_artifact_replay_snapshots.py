@@ -177,6 +177,39 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                 replay._verified_artifact(self.model, self.digest(self.model), 1024)
         self.assertTrue(fired)
 
+    @unittest.skipUnless(os.name == 'posix', 'POSIX directory identity required')
+    def test_custody_rejects_arm_directory_replaced_after_checkpoint(self):
+        import shutil
+        original = replay._verified_json
+        def swapped(path, expected):
+            value = original(path, expected)
+            if path == self.receipt:
+                old = self.run / 'original-arm'
+                self.checkpoint.rename(old)
+                shutil.copytree(old, self.checkpoint)
+            return value
+        with patch.object(replay, '_verified_json', side_effect=swapped):
+            with self.assertRaisesRegex(ValueError, 'Artifact directory identity changed'):
+                replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX directory identity required')
+    def test_replay_rejects_root_directory_replaced_after_freeze(self):
+        import shutil
+        original = replay._verified_json
+        old = self.run.with_name(self.run.name + '-original')
+        self.addCleanup(shutil.rmtree, old, True)
+        def swapped(path, expected):
+            value = original(path, expected)
+            if path == self.freeze:
+                self.run.rename(old)
+                shutil.copytree(old, self.run)
+            return value
+        with patch.object(replay, '_verified_json', side_effect=swapped):
+            with self.assertRaisesRegex(ValueError, 'Artifact directory identity changed'):
+                self.replay()
+        self.loader.assert_not_called()
+
     def test_custody_streams_large_artifacts(self):
         original = replay._open_artifact
         self.model.write_bytes(b'm' * (3 * 1024**2 + 17))

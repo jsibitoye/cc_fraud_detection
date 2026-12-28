@@ -126,23 +126,33 @@ def _validate_replay_scores(values, expected):
     return values
 
 
-def _frozen_manifest(run, freeze_digest):
-    info = run.lstat()
+def _directory_identity(path):
+    info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or _reparse_point(info):
-        raise ValueError(f"Not a regular artifact directory: {run.name}")
+        raise ValueError(f"Not a regular artifact directory: {path.name}")
+    return info
+
+
+def _check_directory_identity(path, expected):
+    current = _directory_identity(path)
+    if os.name == "posix" and not os.path.samestat(expected, current):
+        raise ValueError(f"Artifact directory identity changed: {path.name}")
+
+
+def _frozen_manifest(run, freeze_digest):
+    identity = _directory_identity(run)
     final = _verified_json(run / "freeze.json", freeze_digest)
+    _check_directory_identity(run, identity)
     expected_arms = {name_for(arm) for arm in ARMS}
     if not isinstance(final.get("arms"), dict) or set(final["arms"]) != expected_arms:
         raise ValueError("Frozen arm membership differs from the replay protocol")
-    return final
+    return final, identity
 
 
 def _arm_receipt(run, final, arm):
     name = name_for(arm)
     checkpoint = run / name
-    info = checkpoint.lstat()
-    if not stat.S_ISDIR(info.st_mode) or _reparse_point(info):
-        raise ValueError(f"Not a regular artifact directory: {name}")
+    identity = _directory_identity(checkpoint)
     receipt = _verified_json(checkpoint / "checkpoint.json", final["arms"][name])
     if receipt["arm"] != list(arm) or receipt["binding"] != final["binding"]:
         raise ValueError("An existing checkpoint belongs to a different arm or study")
@@ -155,7 +165,7 @@ def _arm_receipt(run, final, arm):
     artifacts = receipt.get("artifacts")
     if not isinstance(artifacts, dict) or set(artifacts) != {"model.joblib", "scores.npz"}:
         raise ValueError("Invalid frozen artifact membership")
-    return checkpoint, receipt, artifacts
+    return checkpoint, identity, receipt, artifacts
 
 
 def _check_model_size(receipt, size):
@@ -164,10 +174,11 @@ def _check_model_size(receipt, size):
 
 
 def _arm_snapshots(run, final, arm):
-    checkpoint, receipt, artifacts = _arm_receipt(run, final, arm)
+    checkpoint, identity, receipt, artifacts = _arm_receipt(run, final, arm)
     payload = _verified_artifact(checkpoint / "model.joblib", artifacts["model.joblib"], 64 * 1024**2)
     _check_model_size(receipt, len(payload))
     score_payload = _verified_artifact(checkpoint / "scores.npz", artifacts["scores.npz"], 64 * 1024**2)
+    _check_directory_identity(checkpoint, identity)
     return receipt, payload, score_payload
 
 
@@ -191,13 +202,15 @@ def _verified_artifact_size(path, expected, limit):
 
 def verify_custody(run, freeze_digest):
     """Check recovered bytes against a trusted freeze, without data or model execution."""
-    final = _frozen_manifest(run, freeze_digest)
+    final, root_identity = _frozen_manifest(run, freeze_digest)
     verified = []
     for arm in ARMS:
-        checkpoint, receipt, artifacts = _arm_receipt(run, final, arm)
+        checkpoint, identity, receipt, artifacts = _arm_receipt(run, final, arm)
         model_size = _verified_artifact_size(checkpoint / "model.joblib", artifacts["model.joblib"], 64 * 1024**2)
         _check_model_size(receipt, model_size)
         score_size = _verified_artifact_size(checkpoint / "scores.npz", artifacts["scores.npz"], 64 * 1024**2)
+        _check_directory_identity(checkpoint, identity)
+        _check_directory_identity(run, root_identity)
         verified.append({"arm": name_for(arm), "model_bytes": model_size, "score_bytes": score_size})
     return {"freeze_sha256": freeze_digest, "purpose": "artifact custody preflight only",
             "verification_scope": "custody_only", "arms_hash_verified": len(verified),
@@ -225,7 +238,7 @@ def _review_budget_mismatches(original, recomputed, seconds, keys):
 
 
 def replay(source, run, freeze_digest, *, full_cohort=False):
-    final = _frozen_manifest(run, freeze_digest)
+    final, root_identity = _frozen_manifest(run, freeze_digest)
     recorded = final["binding"]
     if binding(recorded["project_revision_at_start"]) != recorded:
         raise ValueError("Runtime packages or exact scoring sources differ from the trusted freeze")
@@ -249,6 +262,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             name = name_for(arm)
             # Authenticate both snapshots before deserializing the project-owned model.
             receipt, payload, score_payload = _arm_snapshots(run, final, arm)
+            _check_directory_identity(run, root_identity)
             # The score archive must describe the entire frozen cohort, even
             # when numerical model replay below uses the default fixed sample.
             # The producer writes exactly two uniquely named NPY members.
@@ -326,6 +340,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
                 if any(mismatches.values()):
                     raise ValueError(f"Review budget membership mismatch for {name}: {mismatches}")
                 results[name]["review_budget_membership_mismatches"] = mismatches
+    _check_directory_identity(run, root_identity)
     return {"freeze_sha256": freeze_digest, "purpose": "trusted fresh-runtime artifact verification",
             "rows_per_model": len(sample), "cohort_rows": len(features),
             "calibration_rows_checked_per_model": len(features),
