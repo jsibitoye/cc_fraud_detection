@@ -431,6 +431,35 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                     replay.verify_custody(self.run, self.anchor)
         self.loader.assert_not_called()
 
+    def reseal_rows(self, **changes):
+        arrays = dict(row_id=np.arange(len(self.values)), time=np.arange(len(self.values)),
+                      amount=self.values, exact_feature_overlap=np.zeros(len(self.values), dtype=bool))
+        arrays.update(changes)
+        np.savez_compressed(self.evaluation_rows, **arrays)
+        freeze = json.loads(self.freeze.read_text())
+        freeze['evaluation_rows_sha256'] = self.digest(self.evaluation_rows)
+        self.freeze.write_text(json.dumps(freeze))
+        self.anchor = self.digest(self.freeze)
+
+    def test_replay_rejects_authenticated_wrong_row_metadata(self):
+        for field, values in (
+                ('row_id', np.arange(len(self.values))[::-1]),
+                ('time', np.arange(len(self.values)) + 1),
+                ('amount', self.values + 1),
+                ('exact_feature_overlap', np.zeros(len(self.values), dtype=int)),
+                ('extra', self.values)):
+            with self.subTest(field=field):
+                self.reseal_rows(**{field: values})
+                with self.assertRaisesRegex(ValueError, 'Frozen evaluation row'):
+                    self.replay()
+                self.loader.assert_not_called()
+
+    def test_replay_rejects_changed_evaluation_rows(self):
+        self.evaluation_rows.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'Integrity check failed for evaluation-rows.npz'):
+            self.replay()
+        self.loader.assert_not_called()
+
     def test_valid_replay(self):
         self.assertEqual(self.replay()['artifacts_verified'], 1)
         self.loader.assert_called_once()
@@ -701,7 +730,10 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
     def test_short_cohort_counts_distinct_predictor_rows(self):
         values = self.values[:12]
         self.reseal_scores(values, values)
-        cohort = SimpleNamespace(metadata=lambda: {}, final_features=lambda: pd.DataFrame({'Amount': values}))
+        self.reseal_rows(row_id=np.arange(len(values)), time=np.arange(len(values)),
+                         amount=values, exact_feature_overlap=np.zeros(len(values), bool))
+        cohort = SimpleNamespace(metadata=lambda: {}, final_features=lambda: pd.DataFrame({'Amount': values}),
+                                 final_time=lambda: pd.Series(np.arange(len(values))))
         with patch.object(replay, 'load_ulb', return_value=cohort):
             report = self.replay()
         self.assertEqual(report['rows_per_model'], 12)

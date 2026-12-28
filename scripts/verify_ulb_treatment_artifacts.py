@@ -270,6 +270,45 @@ def _review_budget_mismatches(original, recomputed, seconds, keys):
     return {policy: len(before[policy] ^ after[policy]) for policy in before}
 
 
+def _verify_evaluation_rows(run, final, features, times):
+    """Bind the replay cohort to the authenticated evaluation row archive."""
+    if not times.index.equals(features.index) or not features.index.is_unique:
+        raise ValueError("Frozen evaluation row identities differ")
+    payload = _verified_artifact(run / "evaluation-rows.npz",
+                                 final.get("evaluation_rows_sha256"), 64 * 1024**2)
+    expected = {"row_id": features.index.to_numpy(), "time": times.to_numpy(),
+                "amount": features.Amount.to_numpy()}
+    kinds = {"row_id": "iu", "time": "iuf", "amount": "iuf", "exact_feature_overlap": "b"}
+    n = len(features)
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        if sorted(archive.namelist()) != sorted(f"{key}.npy" for key in kinds):
+            raise ValueError("Frozen evaluation row archive membership differs")
+        for key, kind in kinds.items():
+            invalid = f"Frozen evaluation row array differs: {key}"
+            info = archive.getinfo(f"{key}.npy")
+            if info.file_size > n * 16 + 10016:
+                raise ValueError(invalid)
+            with archive.open(info) as member:
+                data = member.read(info.file_size + 1)
+            if len(data) != info.file_size:
+                raise ValueError(invalid)
+            stream = io.BytesIO(data)
+            version = np.lib.format.read_magic(stream)
+            if version == (1, 0):
+                shape, _, dtype = np.lib.format.read_array_header_1_0(stream)
+            elif version == (2, 0):
+                shape, _, dtype = np.lib.format.read_array_header_2_0(stream)
+            else:
+                raise ValueError(invalid)
+            if (shape != (n,) or dtype.kind not in kind or dtype.itemsize > 16
+                    or len(data) - stream.tell() != n * dtype.itemsize):
+                raise ValueError(invalid)
+            values = np.frombuffer(data, dtype=dtype, offset=stream.tell())
+            if key in expected and (not np.isfinite(values).all()
+                                    or not np.array_equal(values, expected[key])):
+                raise ValueError(invalid)
+
+
 def replay(source, run, freeze_digest, *, full_cohort=False):
     final, root_identity = _frozen_manifest(run, freeze_digest)
     recorded = final["binding"]
@@ -284,10 +323,9 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
     positions = (np.arange(len(features), dtype=np.int64) if full_cohort
                  else np.linspace(0, len(features) - 1, min(256, len(features)), dtype=np.int64))
     sample = features.iloc[positions]
+    times = cohort.final_time()
+    _verify_evaluation_rows(run, final, features, times)
     if full_cohort:
-        times = cohort.final_time()
-        if not times.index.equals(features.index):
-            raise ValueError("Final predictor and time row identities differ")
         seconds, keys = times.to_numpy(), features.index.to_numpy()
     results = {}
     directories = {}
@@ -381,6 +419,8 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
     return {"freeze_sha256": freeze_digest, "purpose": "trusted fresh-runtime artifact verification",
             "rows_per_model": len(sample), "cohort_rows": len(features),
             "calibration_rows_checked_per_model": len(features),
+            "evaluation_row_metadata_verified": len(features),
+            "feature_overlap_membership_recomputed": False,
             "verification_scope": "full_cohort" if full_cohort else "fixed_sample",
             "artifacts_verified": len(results), "row_labels_accessed": False,
             "outcomes": results, "source_runtime": recorded, "site_packages_origin": str(joblib.__file__),
