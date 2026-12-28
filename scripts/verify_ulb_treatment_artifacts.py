@@ -214,6 +214,10 @@ def verify_custody(run, freeze_digest):
     _directory_identity(run)
     files = {run / "freeze.json": _custody_file_state(run / "freeze.json")}
     final, root_identity = _frozen_manifest(run, freeze_digest)
+    rows_path = run / "evaluation-rows.npz"
+    files[rows_path] = _custody_file_state(rows_path)
+    rows_size = _verified_artifact_size(rows_path, final.get("evaluation_rows_sha256"), 64 * 1024**2)
+    _check_directory_identity(run, root_identity)
     verified = []
     directories = {}
     for arm in ARMS:
@@ -242,6 +246,7 @@ def verify_custody(run, freeze_digest):
             raise ValueError(f"Custody artifact changed: {path.name}")
     return {"freeze_sha256": freeze_digest, "purpose": "artifact custody preflight only",
             "verification_scope": "custody_only", "arms_hash_verified": len(verified),
+            "evaluation_rows_bytes": rows_size,
             "model_deserialization_performed": False, "score_arrays_interpreted": False,
             "runtime_binding_verified": False, "source_cohort_verified": False,
             "row_labels_accessed": False, "arms": verified}

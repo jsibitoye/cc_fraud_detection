@@ -40,8 +40,13 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                          'artifacts': {
                              p.name: self.digest(p) for p in (self.model, self.scores)}}
         self.receipt.write_text(json.dumps(self.document))
+        self.evaluation_rows = self.run / 'evaluation-rows.npz'
+        np.savez_compressed(self.evaluation_rows, row_id=np.arange(len(self.values)),
+                            time=np.arange(len(self.values)), amount=self.values,
+                            exact_feature_overlap=np.zeros(len(self.values), dtype=bool))
         self.freeze = self.run / 'freeze.json'
         self.freeze.write_text(json.dumps({'binding': self.recorded, 'cohort': {},
+                                          'evaluation_rows_sha256': self.digest(self.evaluation_rows),
                                           'arms': {self.name: self.digest(self.receipt)}}))
         self.anchor = self.digest(self.freeze)
         cohort = SimpleNamespace(metadata=lambda: {}, final_features=lambda: pd.DataFrame({'Amount': self.values}),
@@ -302,6 +307,7 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.document['artifacts'] = {p.name: self.digest(p) for p in (self.model, self.scores)}
         self.receipt.write_text(json.dumps(self.document))
         self.freeze.write_text(json.dumps({'binding': self.recorded, 'cohort': {},
+                                          'evaluation_rows_sha256': self.digest(self.evaluation_rows),
                                           'arms': {self.name: self.digest(self.receipt)}}))
         self.anchor = self.digest(self.freeze)
         reads = []
@@ -334,12 +340,45 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.assertEqual(result['arms'][0]['score_bytes'], self.scores.stat().st_size)
         self.loader.assert_not_called()
 
+    def test_custody_rejects_missing_frozen_evaluation_rows(self):
+        self.evaluation_rows.unlink()
+        with self.assertRaises(FileNotFoundError):
+            replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    def test_custody_rejects_changed_frozen_evaluation_rows(self):
+        self.evaluation_rows.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'Integrity check failed for evaluation-rows.npz'):
+            replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    def test_custody_rejects_missing_evaluation_rows_commitment(self):
+        freeze = json.loads(self.freeze.read_text())
+        del freeze['evaluation_rows_sha256']
+        self.freeze.write_text(json.dumps(freeze))
+        with self.assertRaisesRegex(ValueError, 'Integrity check failed for evaluation-rows.npz'):
+            replay.verify_custody(self.run, self.digest(self.freeze))
+        self.loader.assert_not_called()
+
+    def test_custody_checks_evaluation_rows_continuity(self):
+        original = replay._verified_artifact_size
+        def changed(path, expected, limit):
+            size = original(path, expected, limit)
+            if path == self.evaluation_rows:
+                path.write_bytes(b'changed after verification')
+            return size
+        with patch.object(replay, '_verified_artifact_size', side_effect=changed):
+            with self.assertRaisesRegex(ValueError, 'Custody artifact changed'):
+                replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
     def test_custody_preflight_never_loads_data_or_models(self):
         with patch.object(replay, 'load_ulb', side_effect=AssertionError('data read')), \
                 patch.object(replay, 'binding', side_effect=AssertionError('runtime binding')):
             result = replay.verify_custody(self.run, self.anchor)
         self.loader.assert_not_called()
         self.assertEqual(result['arms_hash_verified'], 1)
+        self.assertEqual(result['evaluation_rows_bytes'], self.evaluation_rows.stat().st_size)
         self.assertEqual(result['verification_scope'], 'custody_only')
         for key in ('model_deserialization_performed', 'score_arrays_interpreted',
                     'runtime_binding_verified', 'source_cohort_verified', 'row_labels_accessed'):
@@ -735,7 +774,11 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                 name = name_for(arm)
                 fit_arm(arm, binding, run / name, fit, calibration, validation, final)
                 checkpoints[name] = sha256(run / name / 'checkpoint.json')
+            rows = run / 'evaluation-rows.npz'
+            np.savez_compressed(rows, row_id=final.index.to_numpy(), time=np.arange(len(final)),
+                                amount=final.Amount.to_numpy(), exact_feature_overlap=np.zeros(len(final), bool))
             anchor = write_json(run / 'freeze.json', {'binding': binding, 'cohort': cohort.metadata(),
+                                                      'evaluation_rows_sha256': sha256(rows),
                                                       'arms': checkpoints})
             # Only source acquisition and runtime binding are substituted. No
             # model loader, scorer, calibrator or artifact parser is mocked.
