@@ -249,6 +249,51 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                 self.replay()
         self.loader.assert_called_once()
 
+    def test_custody_rejects_model_mutated_after_verified_read(self):
+        original = replay._verified_artifact_size
+
+        def changed(path, expected, limit):
+            size = original(path, expected, limit)
+            if path == self.scores:
+                self.model.write_bytes(b'changed after model verification')
+            return size
+
+        with patch.object(replay, '_verified_artifact_size', side_effect=changed):
+            with self.assertRaisesRegex(ValueError, 'Custody artifact changed'):
+                replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    def test_custody_rejects_freeze_mutated_after_verified_read(self):
+        original = replay._verified_artifact_size
+
+        def changed(path, expected, limit):
+            size = original(path, expected, limit)
+            if path == self.scores:
+                self.freeze.write_bytes(b'changed freeze after authentication')
+            return size
+
+        with patch.object(replay, '_verified_artifact_size', side_effect=changed):
+            with self.assertRaisesRegex(ValueError, 'Custody artifact changed'):
+                replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX file identity required')
+    def test_custody_rejects_same_byte_file_replacement_after_read(self):
+        original = replay._verified_artifact_size
+
+        def changed(path, expected, limit):
+            size = original(path, expected, limit)
+            if path == self.scores:
+                replacement = self.checkpoint / 'replacement'
+                replacement.write_bytes(self.model.read_bytes())
+                os.replace(replacement, self.model)
+            return size
+
+        with patch.object(replay, '_verified_artifact_size', side_effect=changed):
+            with self.assertRaisesRegex(ValueError, 'Custody artifact changed'):
+                replay.verify_custody(self.run, self.anchor)
+        self.loader.assert_not_called()
+
     def test_custody_streams_large_artifacts(self):
         original = replay._open_artifact
         self.model.write_bytes(b'm' * (3 * 1024**2 + 17))

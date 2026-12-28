@@ -200,13 +200,31 @@ def _verified_artifact_size(path, expected, limit):
     return size
 
 
+def _custody_file_state(path):
+    """Observe regular-file metadata without retaining or rereading its contents."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or _reparse_point(info):
+        raise ValueError(f"Not a regular artifact: {path.name}")
+    identity = (info.st_dev, info.st_ino) if os.name == "posix" else ()
+    return (*identity, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def verify_custody(run, freeze_digest):
     """Check recovered bytes against a trusted freeze, without data or model execution."""
+    _directory_identity(run)
+    files = {run / "freeze.json": _custody_file_state(run / "freeze.json")}
     final, root_identity = _frozen_manifest(run, freeze_digest)
     verified = []
     directories = {}
     for arm in ARMS:
+        arm_path = run / name_for(arm)
+        _directory_identity(arm_path)
+        checkpoint_path = arm_path / "checkpoint.json"
+        files[checkpoint_path] = _custody_file_state(checkpoint_path)
         checkpoint, identity, receipt, artifacts = _arm_receipt(run, final, arm)
+        for filename in ("model.joblib", "scores.npz"):
+            path = checkpoint / filename
+            files[path] = _custody_file_state(path)
         model_size = _verified_artifact_size(checkpoint / "model.joblib", artifacts["model.joblib"], 64 * 1024**2)
         _check_model_size(receipt, model_size)
         score_size = _verified_artifact_size(checkpoint / "scores.npz", artifacts["scores.npz"], 64 * 1024**2)
@@ -217,6 +235,11 @@ def verify_custody(run, freeze_digest):
     for checkpoint, identity in directories.items():
         _check_directory_identity(checkpoint, identity)
     _check_directory_identity(run, root_identity)
+    # A custody preflight checks the retained artifact set, not only the
+    # snapshots already consumed. Reject ordinary persistent file changes.
+    for path, state in files.items():
+        if _custody_file_state(path) != state:
+            raise ValueError(f"Custody artifact changed: {path.name}")
     return {"freeze_sha256": freeze_digest, "purpose": "artifact custody preflight only",
             "verification_scope": "custody_only", "arms_hash_verified": len(verified),
             "model_deserialization_performed": False, "score_arrays_interpreted": False,
