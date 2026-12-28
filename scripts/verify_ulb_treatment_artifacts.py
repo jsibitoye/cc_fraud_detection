@@ -125,7 +125,7 @@ def _frozen_manifest(run, freeze_digest):
     return final
 
 
-def _arm_snapshots(run, final, arm):
+def _arm_receipt(run, final, arm):
     name = name_for(arm)
     checkpoint = run / name
     receipt = _verified_json(checkpoint / "checkpoint.json", final["arms"][name])
@@ -140,11 +140,38 @@ def _arm_snapshots(run, final, arm):
     artifacts = receipt.get("artifacts")
     if not isinstance(artifacts, dict) or set(artifacts) != {"model.joblib", "scores.npz"}:
         raise ValueError("Invalid frozen artifact membership")
-    payload = _verified_artifact(checkpoint / "model.joblib", artifacts["model.joblib"], 64 * 1024**2)
-    if type(receipt.get("artifact_size_bytes")) is not int or receipt["artifact_size_bytes"] != len(payload):
+    return checkpoint, receipt, artifacts
+
+
+def _check_model_size(receipt, size):
+    if type(receipt.get("artifact_size_bytes")) is not int or receipt["artifact_size_bytes"] != size:
         raise ValueError("Invalid frozen model size")
+
+
+def _arm_snapshots(run, final, arm):
+    checkpoint, receipt, artifacts = _arm_receipt(run, final, arm)
+    payload = _verified_artifact(checkpoint / "model.joblib", artifacts["model.joblib"], 64 * 1024**2)
+    _check_model_size(receipt, len(payload))
     score_payload = _verified_artifact(checkpoint / "scores.npz", artifacts["scores.npz"], 64 * 1024**2)
     return receipt, payload, score_payload
+
+
+def _verified_artifact_size(path, expected, limit):
+    """Hash an artifact without retaining its payload; stop at the same byte limit."""
+    digest = hashlib.sha256()
+    size = 0
+    with _open_artifact(path) as stream:
+        while True:
+            chunk = stream.read(min(1024**2, limit - size + 1))
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > limit:
+                raise ValueError(f"Integrity check failed for {path.name}")
+            digest.update(chunk)
+    if not isinstance(expected, str) or digest.hexdigest() != expected.lower():
+        raise ValueError(f"Integrity check failed for {path.name}")
+    return size
 
 
 def verify_custody(run, freeze_digest):
@@ -152,9 +179,11 @@ def verify_custody(run, freeze_digest):
     final = _frozen_manifest(run, freeze_digest)
     verified = []
     for arm in ARMS:
-        _, model, scores = _arm_snapshots(run, final, arm)
-        verified.append({"arm": name_for(arm), "model_bytes": len(model), "score_bytes": len(scores)})
-        del model, scores
+        checkpoint, receipt, artifacts = _arm_receipt(run, final, arm)
+        model_size = _verified_artifact_size(checkpoint / "model.joblib", artifacts["model.joblib"], 64 * 1024**2)
+        _check_model_size(receipt, model_size)
+        score_size = _verified_artifact_size(checkpoint / "scores.npz", artifacts["scores.npz"], 64 * 1024**2)
+        verified.append({"arm": name_for(arm), "model_bytes": model_size, "score_bytes": score_size})
     return {"freeze_sha256": freeze_digest, "purpose": "artifact custody preflight only",
             "verification_scope": "custody_only", "arms_hash_verified": len(verified),
             "model_deserialization_performed": False, "score_arrays_interpreted": False,

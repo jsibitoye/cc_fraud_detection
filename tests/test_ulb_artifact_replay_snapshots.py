@@ -112,6 +112,46 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Not a regular artifact'):
                 replay._verified_artifact(self.model, self.anchor, 64)
 
+    def test_custody_streams_large_artifacts(self):
+        original = replay._open_artifact
+        self.model.write_bytes(b'm' * (3 * 1024**2 + 17))
+        self.scores.write_bytes(b's' * (3 * 1024**2 + 29))
+        self.document['artifact_size_bytes'] = self.model.stat().st_size
+        self.document['artifacts'] = {p.name: self.digest(p) for p in (self.model, self.scores)}
+        self.receipt.write_text(json.dumps(self.document))
+        self.freeze.write_text(json.dumps({'binding': self.recorded, 'cohort': {},
+                                          'arms': {self.name: self.digest(self.receipt)}}))
+        self.anchor = self.digest(self.freeze)
+        reads = []
+
+        class BoundedReader:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                self.stream.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.stream.__exit__(*args)
+
+            def read(self, size=-1):
+                reads.append(size)
+                if not 0 < size <= 1024**2:
+                    raise AssertionError('unbounded custody artifact read')
+                return self.stream.read(size)
+
+        def guarded(path):
+            stream = original(path)
+            return BoundedReader(stream) if path.suffix in ('.joblib', '.npz') else stream
+
+        with patch.object(replay, '_open_artifact', side_effect=guarded):
+            result = replay.verify_custody(self.run, self.anchor)
+        self.assertGreater(len(reads), 6)
+        self.assertEqual(result['arms'][0]['model_bytes'], self.model.stat().st_size)
+        self.assertEqual(result['arms'][0]['score_bytes'], self.scores.stat().st_size)
+        self.loader.assert_not_called()
+
     def test_custody_preflight_never_loads_data_or_models(self):
         with patch.object(replay, 'load_ulb', side_effect=AssertionError('data read')), \
                 patch.object(replay, 'binding', side_effect=AssertionError('runtime binding')):
