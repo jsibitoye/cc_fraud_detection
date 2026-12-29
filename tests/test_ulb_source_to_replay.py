@@ -1,0 +1,104 @@
+"""Synthetic CSV-to-freeze-to-replay qualification; no historical inputs."""
+import hashlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+import pandas as pd
+from threadpoolctl import threadpool_limits
+from research_pipeline import ulb_benchmark as source
+from research_pipeline.ulb_treatment_study import ARMS, fit_arm, name_for, sha256, write_json
+from scripts import verify_ulb_treatment_artifacts as replay
+
+
+class SourceToReplayTests(unittest.TestCase):
+    def test_chronological_csv_to_strict_replay(self):
+        # Integer-valued invented predictors make the independent oracle exact.
+        rng = np.random.default_rng(20261229)
+        n = 4000
+        frame = pd.DataFrame(rng.integers(-100, 100, size=(n, 29)), columns=source.ULB_FEATURES)
+        frame['Amount'] = rng.integers(0, 1000, size=n)
+        frame['Time'] = (np.arange(n) // 7) * 180
+        frame['Class'] = np.where(np.arange(n) % 20 == 0, '1', '0')
+        # Distinct-time vector repeat, plus same-time duplicate pair with conflicting labels.
+        frame.loc[3900, list(source.ULB_FEATURES)] = frame.loc[20, list(source.ULB_FEATURES)].to_numpy()
+        frame.loc[11, list(source.PREDICTORS)] = frame.loc[10, list(source.PREDICTORS)].to_numpy()
+        frame.loc[11, 'Class'] = '1'
+        frame = frame.sample(frac=1, random_state=91).reset_index(drop=True)[list(source.SOURCE_COLUMNS)]
+        # Independently derive physical-row assignments without pandas partition helpers.
+        rows = list(frame.itertuples(index=False, name=None))
+        counts = {}
+        for row in rows:
+            counts[row[:-1]] = counts.get(row[:-1], 0) + 1
+        ordered = sorted((i for i, row in enumerate(rows) if counts[row[:-1]] == 1), key=lambda i: (rows[i][0], i))
+        ends = [0]
+        for numerator in (60, 75, 85):
+            target = (len(ordered) * numerator + 99) // 100
+            cutoff = rows[ordered[target - 1]][0]
+            ends.append(sum(rows[i][0] <= cutoff for i in ordered))
+        ends.append(len(ordered))
+        assigned = {role: ordered[a:b] for role, a, b in zip(('fit', 'calibration', 'validation', 'final'), ends, ends[1:])}
+        mature = {role: [i for i in assigned[role] if rows[i][0] <= rows[assigned[role][-1]][0] - 3600]
+                  for role in ('fit', 'calibration', 'validation')}
+        dev_ids = [i for role in mature for i in mature[role]]
+        vectors = {rows[i][1:-1] for i in dev_ids}
+        overlap = np.array([rows[i][1:-1] in vectors for i in assigned['final']], dtype=bool)
+        self.assertEqual(len(rows) - len(ordered), 2)
+        self.assertGreater(np.count_nonzero(overlap), 0)
+        # Invalid final labels would fail the real reader if the verifier selected them.
+        frame.loc[assigned['final'], 'Class'] = 'DO_NOT_READ_FINAL'
+        binding = {'project_revision_at_start': 'synthetic-csv-qualification'}
+        with TemporaryDirectory() as d, threadpool_limits(limits=1):
+            root = Path(d); csv = root / 'synthetic.csv'; run = root / 'run'; run.mkdir()
+            frame.to_csv(csv, index=False)
+            digest = sha256(csv)
+            cohort = source.load_ulb(csv, digest)
+            self.assertEqual(cohort.metadata()['duplicate_rows_excluded'], 2)
+            parts = cohort.development()
+            for role, part in parts.items():
+                self.assertEqual(part.features.index.tolist(), mature[role])
+                self.assertEqual(part.labels.tolist(), [int(rows[i][-1]) for i in mature[role]])
+            final = cohort.final_features()
+            self.assertEqual(final.index.tolist(), assigned['final'])
+            arms = {}
+            for arm in ARMS:
+                name = name_for(arm)
+                fit_arm(arm, binding, run / name, parts['fit'], parts['calibration'], parts['validation'], final)
+                arms[name] = sha256(run / name / 'checkpoint.json')
+            row_archive = run / 'evaluation-rows.npz'
+            np.savez_compressed(row_archive, row_id=np.asarray(assigned['final']),
+                time=np.array([rows[i][0] for i in assigned['final']]),
+                amount=np.array([rows[i][-2] for i in assigned['final']]), exact_feature_overlap=overlap)
+            anchor = write_json(run / 'freeze.json', {'binding': binding, 'cohort': cohort.metadata(),
+                'evaluation_rows_sha256': sha256(row_archive), 'arms': arms})
+            label_calls = []
+            real_read = source._read_labels
+            def traced(path, expected, row_ids):
+                label_calls.append(row_ids.tolist())
+                self.assertEqual(row_ids.tolist(), dev_ids)
+                return real_read(path, expected, row_ids)
+            with patch.object(replay, 'SOURCE_SHA256', digest), patch.object(replay, 'binding', return_value=binding), patch.object(source, '_read_labels', side_effect=traced):
+                self.assertEqual(replay.verify_custody(run, anchor)['arms_hash_verified'], len(ARMS))
+                sampled = replay.replay(csv, run, anchor)
+                self.assertEqual(sampled['rows_per_model'], 256)
+                self.assertEqual(label_calls, [])
+                result = replay.replay(csv, run, anchor, full_cohort=True, verify_development_policies=True)
+                self.assertEqual(result['artifacts_verified'], len(ARMS))
+                self.assertEqual(result['rows_per_model'], len(assigned['final']))
+                self.assertEqual(label_calls, [dev_ids])
+                self.assertFalse(result['final_labels_accessed'])
+                self.assertTrue(all(not any(o['review_budget_membership_mismatches'].values()) for o in result['outcomes'].values()))
+                with csv.open('ab') as out:
+                    out.write(b'\n')
+                with self.assertRaisesRegex(ValueError, 'Source CSV SHA-256 differs'):
+                    replay.replay(csv, run, anchor)
+                self.assertEqual(label_calls, [dev_ids])
+            print('Synthetic CSV qualification:', {'source': n, 'excluded_duplicates': 2,
+                   'development': {k: len(v) for k,v in mature.items()}, 'final': len(assigned['final']),
+                   'overlap': int(overlap.sum()), 'arms': len(ARMS), 'development_label_reads': len(label_calls)})
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
