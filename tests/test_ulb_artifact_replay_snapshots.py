@@ -900,7 +900,13 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                                 amount=final.Amount.to_numpy(), exact_feature_overlap=expected_overlap)
             anchor = write_json(run / 'freeze.json', {'binding': binding, 'cohort': cohort.metadata(),
                                                       'evaluation_rows_sha256': sha256(rows),
-                                                      'arms': checkpoints})
+                                                      'arms': checkpoints,
+                                                      'development_label_support': {
+                                                          role: {'rows': len(part.labels), 'fraud': int(part.labels.sum())}
+                                                          for role, part in cohort.development().items()},
+                                                      'support_minima_met': False,
+                                                      'evaluation_labels_accessed_by_freeze': False,
+                                                      'fitted_arms': len(ARMS)})
             # Only source acquisition and runtime binding are substituted. No
             # model loader, scorer, calibrator or artifact parser is mocked.
             with patch.object(replay, 'binding', return_value=binding), patch.object(replay, 'load_ulb', return_value=cohort):

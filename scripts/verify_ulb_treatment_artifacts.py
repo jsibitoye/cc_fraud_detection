@@ -419,6 +419,31 @@ def _independent_validation_thresholds(labels, scores):
     return result
 
 
+def _verify_development_summary(final, development):
+    """Check declared scientific support against mature development rows only."""
+    minima = {"fit": 100, "calibration": 50, "validation": 50}
+    expected = {}
+    for role in minima:
+        labels = development[role].labels.to_numpy()
+        if labels.ndim != 1 or not len(labels) or not np.isin(labels, [0, 1]).all():
+            raise ValueError("Frozen development summary differs")
+        expected[role] = {"rows": len(labels), "fraud": int(np.count_nonzero(labels == 1))}
+    retained = final.get("development_label_support")
+    if (not isinstance(retained, dict) or set(retained) != set(expected)
+            or any(not isinstance(retained[role], dict)
+                   or set(retained[role]) != {"rows", "fraud"}
+                   or any(type(retained[role][key]) is not int
+                          or retained[role][key] != value
+                          for key, value in expected[role].items())
+                   for role in expected)
+            or final.get("support_minima_met") is not all(
+                expected[role]["fraud"] >= minimum for role, minimum in minima.items())
+            or final.get("evaluation_labels_accessed_by_freeze") is not False
+            or type(final.get("fitted_arms")) is not int
+            or final["fitted_arms"] != len(ARMS)):
+        raise ValueError("Frozen development summary differs")
+
+
 def _verify_development_policies(state, receipt, arm, development):
     """Replay the registered policy on mature development labels, never final labels."""
     invalid = "Frozen development policy differs"
@@ -486,6 +511,8 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
     if full_cohort:
         seconds, keys = times.to_numpy(), features.index.to_numpy()
     development = cohort.development() if verify_development_policies else None
+    if development is not None:
+        _verify_development_summary(final, development)
     results = {}
     directories = {}
     fit_preprocessing = {}

@@ -1,5 +1,6 @@
 """Synthetic CSV-to-freeze-to-replay qualification; no historical inputs."""
 import hashlib
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -72,7 +73,12 @@ class SourceToReplayTests(unittest.TestCase):
                 time=np.array([rows[i][0] for i in assigned['final']]),
                 amount=np.array([rows[i][-2] for i in assigned['final']]), exact_feature_overlap=overlap)
             anchor = write_json(run / 'freeze.json', {'binding': binding, 'cohort': cohort.metadata(),
-                'evaluation_rows_sha256': sha256(row_archive), 'arms': arms})
+                'evaluation_rows_sha256': sha256(row_archive), 'arms': arms,
+                'development_label_support': {role: {'rows': len(part.labels), 'fraud': int(part.labels.sum())}
+                                              for role, part in parts.items()},
+                'support_minima_met': all(int(parts[role].labels.sum()) >= minimum
+                                         for role, minimum in (('fit', 100), ('calibration', 50), ('validation', 50))),
+                'evaluation_labels_accessed_by_freeze': False, 'fitted_arms': len(ARMS)})
             label_calls = []
             real_read = source._read_labels
             def traced(path, expected, row_ids):
@@ -90,11 +96,33 @@ class SourceToReplayTests(unittest.TestCase):
                 self.assertEqual(label_calls, [dev_ids])
                 self.assertFalse(result['final_labels_accessed'])
                 self.assertTrue(all(not any(o['review_budget_membership_mismatches'].values()) for o in result['outcomes'].values()))
+                # A new trusted digest authenticates bytes, not the truth of
+                # the freeze's scientific support claims. No final labels needed.
+                freeze = run / 'freeze.json'
+                original = freeze.read_bytes()
+                for field in ('development_label_support', 'support_minima_met',
+                              'evaluation_labels_accessed_by_freeze', 'fitted_arms'):
+                    with self.subTest(freeze_summary=field):
+                        altered = json.loads(original)
+                        if field == 'development_label_support':
+                            altered[field]['validation']['fraud'] += 1
+                        elif field == 'fitted_arms':
+                            altered[field] -= 1
+                        else:
+                            altered[field] = not altered[field]
+                        freeze.write_text(json.dumps(altered))
+                        try:
+                            with self.assertRaisesRegex(ValueError, 'Frozen development summary differs'):
+                                replay.replay(csv, run, sha256(freeze), full_cohort=True,
+                                              verify_development_policies=True)
+                        finally:
+                            freeze.write_bytes(original)
+                self.assertEqual(label_calls, [dev_ids] * 5)
                 with csv.open('ab') as out:
                     out.write(b'\n')
                 with self.assertRaisesRegex(ValueError, 'Source CSV SHA-256 differs'):
                     replay.replay(csv, run, anchor)
-                self.assertEqual(label_calls, [dev_ids])
+                self.assertEqual(label_calls, [dev_ids] * 5)
             print('Synthetic CSV qualification:', {'source': n, 'excluded_duplicates': 2,
                    'development': {k: len(v) for k,v in mature.items()}, 'final': len(assigned['final']),
                    'overlap': int(overlap.sum()), 'arms': len(ARMS), 'development_label_reads': len(label_calls)})
