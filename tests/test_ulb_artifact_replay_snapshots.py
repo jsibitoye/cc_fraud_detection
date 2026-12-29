@@ -50,7 +50,8 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                                           'arms': {self.name: self.digest(self.receipt)}}))
         self.anchor = self.digest(self.freeze)
         cohort = SimpleNamespace(metadata=lambda: {}, final_features=lambda: pd.DataFrame({'Amount': self.values}),
-                                 final_time=lambda: pd.Series(np.arange(len(self.values))))
+                                 final_time=lambda: pd.Series(np.arange(len(self.values))),
+                                 _mature=lambda role: pd.DataFrame({'Amount': [-1.0]}))
         state = {'configuration': list(self.arm), 'thresholds': self.thresholds,
                  'scaler': SimpleNamespace(transform=lambda x: x), 'amount_reference': None,
                  'estimator': None, 'calibration': dict(self.calibration)}
@@ -454,14 +455,56 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
                     self.replay()
                 self.loader.assert_not_called()
 
+    def test_replay_rejects_authenticated_false_overlap_membership(self):
+        self.reseal_rows(exact_feature_overlap=np.ones(len(self.values), dtype=bool))
+        with self.assertRaisesRegex(ValueError, 'Frozen evaluation row array differs: exact_feature_overlap'):
+            self.replay()
+        self.loader.assert_not_called()
+
     def test_replay_rejects_changed_evaluation_rows(self):
         self.evaluation_rows.write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'Integrity check failed for evaluation-rows.npz'):
             self.replay()
         self.loader.assert_not_called()
 
+    def test_overlap_vector_equality_signed_zero_and_maturity(self):
+        from research_pipeline.ulb_benchmark import ULB_FEATURES
+        frame = pd.DataFrame(np.zeros((5, len(ULB_FEATURES))), columns=ULB_FEATURES)
+        frame['Amount'] = [1., 2., 3., 4., 1.]
+        frame.loc[0, 'V1'] = -0.0
+        frame.loc[4, 'V1'] = np.nextafter(0., 1.)
+        parts = {'fit': frame.iloc[[0]].copy(), 'calibration': frame.iloc[[1]].copy(),
+                 'validation': frame.iloc[[2]].copy()}
+        parts['fit'].loc[0, 'V1'] = 0.0
+        cohort = SimpleNamespace(_mature=lambda role: parts[role],
+                                 final_labels=lambda: self.fail('Final labels must not be read'),
+                                 development=lambda: self.fail('Development labels must not be read'))
+        np.testing.assert_array_equal(replay._feature_overlap(cohort, frame),
+                                      [True, True, True, False, False])
+        self.assertTrue(np.signbit(frame.loc[0, 'V1']))
+
+    def test_overlap_uses_real_chronological_maturity_without_labels(self):
+        from research_pipeline.ulb_benchmark import ULB_FEATURES, load_ulb
+        predictors = pd.DataFrame(np.tile(np.arange(100, dtype=float)[:, None],
+                                          (1, len(ULB_FEATURES))), columns=ULB_FEATURES)
+        for target, source in enumerate((10, 60, 75, 59, 74, 84), start=85):
+            predictors.iloc[target] = predictors.iloc[source]
+        predictors.insert(0, 'Time', np.arange(100) * 1000.)
+        # A label read would fail; the verified predictor snapshot is sufficient.
+        predictors['Class'] = 'never-read'
+        source = self.run / 'synthetic-overlap.csv'
+        predictors.to_csv(source, index=False)
+        cohort = load_ulb(source, self.digest(source))
+        expected = np.zeros(15, dtype=bool)
+        expected[:3] = True
+        actual = replay._feature_overlap(cohort, cohort.final_features())
+        np.testing.assert_array_equal(actual, expected)
+        self.assertEqual(cohort.final_features().index.tolist(), list(range(85, 100)))
+
     def test_valid_replay(self):
-        self.assertEqual(self.replay()['artifacts_verified'], 1)
+        receipt = self.replay()
+        self.assertEqual(receipt['artifacts_verified'], 1)
+        self.assertTrue(receipt['feature_overlap_membership_recomputed'])
         self.loader.assert_called_once()
 
     def test_freeze_path_replacement_does_not_change_verified_bytes(self):
@@ -733,7 +776,8 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.reseal_rows(row_id=np.arange(len(values)), time=np.arange(len(values)),
                          amount=values, exact_feature_overlap=np.zeros(len(values), bool))
         cohort = SimpleNamespace(metadata=lambda: {}, final_features=lambda: pd.DataFrame({'Amount': values}),
-                                 final_time=lambda: pd.Series(np.arange(len(values))))
+                                 final_time=lambda: pd.Series(np.arange(len(values))),
+                                 _mature=lambda role: pd.DataFrame({'Amount': [-1.0]}))
         with patch.object(replay, 'load_ulb', return_value=cohort):
             report = self.replay()
         self.assertEqual(report['rows_per_model'], 12)
@@ -796,9 +840,18 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
 
         fit, calibration, validation = (development(n) for n in (1000, 300, 300))
         final = frame(300)
+        for index, part in enumerate((fit, calibration, validation)):
+            final.iloc[index] = part.features.iloc[0]
+        final.iloc[3] = final.iloc[0]
+        final.iloc[4] = final.iloc[0]
+        final.loc[4, 'Amount'] = np.nextafter(final.loc[4, 'Amount'], np.inf)
+        expected_overlap = np.zeros(len(final), bool)
+        expected_overlap[:4] = True
         binding = {'project_revision_at_start': 'synthetic-producer-roundtrip'}
         cohort = SimpleNamespace(metadata=lambda: {'synthetic': True}, final_features=lambda: final,
-                                 final_time=lambda: pd.Series(np.arange(len(final))))
+                                 final_time=lambda: pd.Series(np.arange(len(final))),
+                                 _mature=lambda role: {'fit': fit, 'calibration': calibration,
+                                                       'validation': validation}[role].features)
         with TemporaryDirectory() as directory, threadpool_limits(limits=1):
             run = Path(directory)
             checkpoints = {}
@@ -808,7 +861,7 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                 checkpoints[name] = sha256(run / name / 'checkpoint.json')
             rows = run / 'evaluation-rows.npz'
             np.savez_compressed(rows, row_id=final.index.to_numpy(), time=np.arange(len(final)),
-                                amount=final.Amount.to_numpy(), exact_feature_overlap=np.zeros(len(final), bool))
+                                amount=final.Amount.to_numpy(), exact_feature_overlap=expected_overlap)
             anchor = write_json(run / 'freeze.json', {'binding': binding, 'cohort': cohort.metadata(),
                                                       'evaluation_rows_sha256': sha256(rows),
                                                       'arms': checkpoints})

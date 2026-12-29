@@ -270,14 +270,37 @@ def _review_budget_mismatches(original, recomputed, seconds, keys):
     return {policy: len(before[policy] ^ after[policy]) for policy in before}
 
 
-def _verify_evaluation_rows(run, final, features, times):
+def _feature_overlap(cohort, features):
+    """Recompute exact mature-development membership without reading any labels."""
+    # The frozen runtime binding pins UlbCohort's maturity/split implementation.
+    # Do not alter the pinned producer or call development()/final_labels().
+    # The producer uses a dataframe merge; compare complete numeric vectors
+    # independently here, including the numeric equivalence of signed zero.
+    def rows(frame):
+        values = np.array(frame.loc[:, features.columns], dtype=np.float64, order="C", copy=True)
+        if not np.isfinite(values).all():
+            raise ValueError("Nonfinite overlap predictors")
+        values[values == 0] = 0.0
+        return values.view(np.dtype((np.void, values.shape[1] * values.dtype.itemsize))).ravel()
+
+    final_rows = rows(features)
+    overlap = np.zeros(len(features), dtype=bool)
+    for role in ("fit", "calibration", "validation"):
+        mature = cohort._mature(role)
+        if mature.empty:
+            raise ValueError("No mature development rows for overlap verification")
+        overlap |= np.isin(final_rows, rows(mature))
+    return overlap
+
+
+def _verify_evaluation_rows(run, final, features, times, overlap):
     """Bind the replay cohort to the authenticated evaluation row archive."""
     if not times.index.equals(features.index) or not features.index.is_unique:
         raise ValueError("Frozen evaluation row identities differ")
     payload = _verified_artifact(run / "evaluation-rows.npz",
                                  final.get("evaluation_rows_sha256"), 64 * 1024**2)
     expected = {"row_id": features.index.to_numpy(), "time": times.to_numpy(),
-                "amount": features.Amount.to_numpy()}
+                "amount": features.Amount.to_numpy(), "exact_feature_overlap": overlap}
     kinds = {"row_id": "iu", "time": "iuf", "amount": "iuf", "exact_feature_overlap": "b"}
     n = len(features)
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
@@ -324,7 +347,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
                  else np.linspace(0, len(features) - 1, min(256, len(features)), dtype=np.int64))
     sample = features.iloc[positions]
     times = cohort.final_time()
-    _verify_evaluation_rows(run, final, features, times)
+    _verify_evaluation_rows(run, final, features, times, _feature_overlap(cohort, features))
     if full_cohort:
         seconds, keys = times.to_numpy(), features.index.to_numpy()
     results = {}
@@ -420,7 +443,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             "rows_per_model": len(sample), "cohort_rows": len(features),
             "calibration_rows_checked_per_model": len(features),
             "evaluation_row_metadata_verified": len(features),
-            "feature_overlap_membership_recomputed": False,
+            "feature_overlap_membership_recomputed": True,
             "verification_scope": "full_cohort" if full_cohort else "fixed_sample",
             "artifacts_verified": len(results), "row_labels_accessed": False,
             "outcomes": results, "source_runtime": recorded, "site_packages_origin": str(joblib.__file__),
