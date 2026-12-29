@@ -858,6 +858,8 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                                  final_time=lambda: pd.Series(np.arange(len(final))),
                                  _mature=lambda role: {'fit': fit, 'calibration': calibration,
                                                        'validation': validation}[role].features)
+        cohort.development = lambda: {'fit': fit, 'calibration': calibration, 'validation': validation}
+        cohort.final_labels = lambda: self.fail('Final labels must not be read')
         with TemporaryDirectory() as directory, threadpool_limits(limits=1):
             run = Path(directory)
             checkpoints = {}
@@ -893,6 +895,36 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                 self.assertFalse(full['row_labels_accessed'])
                 for outcome in full['outcomes'].values():
                     self.assertFalse(any(outcome['threshold_decision_mismatches'].values()))
+                verified = replay.replay(None, run, anchor, full_cohort=True,
+                                         verify_development_policies=True)
+                self.assertTrue(verified['development_policies_recomputed'])
+                self.assertTrue(verified['row_labels_accessed'])
+                self.assertFalse(verified['final_labels_accessed'])
+                # Reauthenticate a changed validation threshold in both retained
+                # records. Scores still agree; only development replay rejects it.
+                target = run / name_for(ARMS[0])
+                model_path, checkpoint_path, freeze_path = (target / 'model.joblib',
+                    target / 'checkpoint.json', run / 'freeze.json')
+                originals = {p: p.read_bytes() for p in (model_path, checkpoint_path, freeze_path)}
+                try:
+                    model = replay.joblib.load(model_path)
+                    model['thresholds']['validation_f1'] = 0.0
+                    replay.joblib.dump(model, model_path, compress=3)
+                    receipt = json.loads(checkpoint_path.read_text())
+                    receipt['thresholds'] = model['thresholds']
+                    receipt['artifact_size_bytes'] = model_path.stat().st_size
+                    receipt['artifacts']['model.joblib'] = sha256(model_path)
+                    checkpoint_path.write_text(json.dumps(receipt))
+                    freeze = json.loads(freeze_path.read_text())
+                    freeze['arms'][name_for(ARMS[0])] = sha256(checkpoint_path)
+                    freeze_path.write_text(json.dumps(freeze))
+                    changed = sha256(freeze_path)
+                    replay.replay(None, run, changed, full_cohort=True)
+                    with self.assertRaisesRegex(ValueError, 'Frozen development policy differs'):
+                        replay.replay(None, run, changed, full_cohort=True, verify_development_policies=True)
+                finally:
+                    for path, data in originals.items():
+                        path.write_bytes(data)
                 # A valid score replay is not evidence of fit-only preprocessing:
                 # neither retained sample count nor variance is used by transform.
                 # Reauthenticate each synthetic inconsistency and demand rejection.

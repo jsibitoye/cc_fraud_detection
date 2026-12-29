@@ -20,7 +20,7 @@ from sklearn.preprocessing import StandardScaler
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, calibrated, matrix, model_for, name_for, positive, write_json,
+    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, calibrate, calibrated, matrix, model_for, name_for, positive, thresholds, write_json,
 )
 from scripts.run_ulb_treatments import binding
 
@@ -382,7 +382,55 @@ def _verify_estimator_configuration(state, arm):
         raise ValueError(invalid)
 
 
-def replay(source, run, freeze_digest, *, full_cohort=False):
+def _verify_development_policies(state, receipt, arm, development):
+    """Replay the registered policy on mature development labels, never final labels."""
+    invalid = "Frozen development policy differs"
+    fit = development["fit"]
+    labels = fit.labels.to_numpy()
+    positives = int(np.count_nonzero(labels == 1))
+    negatives = len(labels) - positives
+    if not 0 < positives < negatives or not np.isin(labels, [0, 1]).all():
+        raise ValueError(invalid)
+    after_positive, after_negative = positives, negatives
+    if arm[1] in ("random_over", "smote"):
+        after_positive = positives + int(negatives * 0.10 - positives)
+        if after_positive <= positives:
+            raise ValueError(invalid)
+    elif arm[1] == "random_under":
+        after_negative = int(positives / 0.10)
+        if after_negative > negatives:
+            raise ValueError(invalid)
+    counts = {"fit_rows_before_sampling": len(labels), "fit_fraud_before_sampling": positives,
+              "fit_rows_after_sampling": after_positive + after_negative,
+              "fit_fraud_after_sampling": after_positive}
+    if any(type(receipt.get(key)) is not int or receipt[key] != value for key, value in counts.items()):
+        raise ValueError(invalid)
+    def scores(role):
+        part = development[role]
+        values = state["scaler"].transform(matrix(part.features, arm[2], state["amount_reference"]))
+        return _validate_replay_scores(positive(state["estimator"], values), part.labels.to_numpy())
+    actual = state["calibration"]
+    expected = calibrate(scores("calibration"), development["calibration"].labels.to_numpy())
+    if (actual.keys() != expected.keys() or actual["kind"] != expected["kind"]
+            or any(not math.isclose(actual[key], expected[key], rel_tol=0, abs_tol=1e-12)
+                   for key in expected if key != "kind")):
+        raise ValueError(invalid)
+    raw = scores("validation")
+    recomputed = calibrated(raw, expected)
+    retained = calibrated(raw, actual)
+    selected = thresholds(development["validation"].labels.to_numpy(), recomputed)
+    for key, value in selected.items():
+        old = state["thresholds"][key]
+        if value is None or old is None:
+            if value is not old:
+                raise ValueError(invalid)
+        elif (not math.isclose(value, old, rel_tol=0, abs_tol=1e-12)
+              or not np.array_equal((raw if key == "common_raw_0_50" else recomputed) >= value,
+                                    (raw if key == "common_raw_0_50" else retained) >= old)):
+            raise ValueError(invalid)
+
+
+def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_policies=False):
     final, root_identity = _frozen_manifest(run, freeze_digest)
     recorded = final["binding"]
     if binding(recorded["project_revision_at_start"]) != recorded:
@@ -400,6 +448,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
     _verify_evaluation_rows(run, final, features, times, _feature_overlap(cohort, features))
     if full_cohort:
         seconds, keys = times.to_numpy(), features.index.to_numpy()
+    development = cohort.development() if verify_development_policies else None
     results = {}
     directories = {}
     fit_preprocessing = {}
@@ -467,6 +516,8 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
                 raise ValueError(f"Checkpoint calibration metadata differs for {name}")
             _verify_estimator_configuration(state, arm)
             _verify_fit_preprocessing(cohort, state, arm[2], fit_preprocessing)
+            if development is not None:
+                _verify_development_policies(state, receipt, arm, development)
             values = state["scaler"].transform(matrix(sample, arm[2], state["amount_reference"]))
             raw = _validate_replay_scores(positive(state["estimator"], values), old_raw)
             probability = _validate_replay_scores(calibrated(raw, state["calibration"]), old_probabilities)
@@ -500,7 +551,8 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             "fit_preprocessing_recomputed": True,
             "estimator_configuration_checked": True,
             "verification_scope": "full_cohort" if full_cohort else "fixed_sample",
-            "artifacts_verified": len(results), "row_labels_accessed": False,
+            "artifacts_verified": len(results), "row_labels_accessed": verify_development_policies,
+            "development_policies_recomputed": verify_development_policies, "final_labels_accessed": False,
             "outcomes": results, "source_runtime": recorded, "site_packages_origin": str(joblib.__file__),
             "isolated_venv": sys.prefix != sys.base_prefix}
 
@@ -515,15 +567,18 @@ def main():
                         help="Recompute every final predictor row; default is the historical fixed sample.")
     parser.add_argument("--custody-only", action="store_true",
                         help="Verify recovered artifact digests without reading source data or loading models.")
+    parser.add_argument("--verify-development-policies", action="store_true",
+                        help="Recompute policies using mature development labels only; no final labels.")
     args = parser.parse_args()
     if args.custody_only:
-        if args.data is not None or args.full_cohort:
-            parser.error("Custody-only preflight does not accept --data or --full-cohort")
+        if args.data is not None or args.full_cohort or args.verify_development_policies:
+            parser.error("Custody-only preflight does not accept source replay options")
         result = verify_custody(args.run, args.trusted_project_freeze_sha256)
     else:
         if args.data is None:
             parser.error("Model replay requires --data")
-        result = replay(args.data, args.run, args.trusted_project_freeze_sha256, full_cohort=args.full_cohort)
+        result = replay(args.data, args.run, args.trusted_project_freeze_sha256, full_cohort=args.full_cohort,
+                        verify_development_policies=args.verify_development_policies)
     print(write_json(args.receipt, result))
 
 
