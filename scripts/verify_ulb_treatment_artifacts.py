@@ -20,7 +20,7 @@ from sklearn.preprocessing import StandardScaler
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, calibrate, calibrated, matrix, model_for, name_for, positive, thresholds, write_json,
+    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, calibrate, calibrated, matrix, model_for, name_for, positive, write_json,
 )
 from scripts.run_ulb_treatments import binding
 
@@ -382,6 +382,43 @@ def _verify_estimator_configuration(state, arm):
         raise ValueError(invalid)
 
 
+def _independent_validation_thresholds(labels, scores):
+    """Recheck registered score-level policies with integer count arithmetic."""
+    labels, scores = np.asarray(labels), np.asarray(scores)
+    if (labels.ndim != 1 or scores.shape != labels.shape or not len(labels)
+            or not np.isin(labels, [0, 1]).all() or not np.isfinite(scores).all()
+            or np.any((scores < 0) | (scores > 1))):
+        raise ValueError("Invalid development threshold inputs")
+    total_positive = int(np.count_nonzero(labels == 1))
+    total_negative = len(labels) - total_positive
+    if not total_positive or not total_negative:
+        raise ValueError("Development threshold inputs need both classes")
+    # Aggregate whole score levels, then visit highest first. Compare ratios
+    # by cross multiplication; a tie retains the highest threshold.
+    groups = {}
+    for score, label in zip(scores, labels):
+        counts = groups.setdefault(float(score), [0, 0])
+        counts[int(label)] += 1
+    result = {"common_raw_0_50": 0.5, "common_calibrated_0_50": 0.5,
+              "validation_f1": None, "validation_fpr_0_001": None,
+              "validation_fpr_0_01": None}
+    tp = fp = best_tp = 0
+    best_den = 1
+    best_budget = {1000: 0, 100: 0}
+    for score, (negative, positive_count) in sorted(groups.items(), reverse=True):
+        tp += positive_count
+        fp += negative
+        denominator = total_positive + tp + fp
+        if tp * best_den > best_tp * denominator:
+            best_tp, best_den = tp, denominator
+            result["validation_f1"] = score
+        for limit, key in ((1000, "validation_fpr_0_001"), (100, "validation_fpr_0_01")):
+            if fp * limit <= total_negative and tp > best_budget[limit]:
+                best_budget[limit] = tp
+                result[key] = score
+    return result
+
+
 def _verify_development_policies(state, receipt, arm, development):
     """Replay the registered policy on mature development labels, never final labels."""
     invalid = "Frozen development policy differs"
@@ -418,7 +455,7 @@ def _verify_development_policies(state, receipt, arm, development):
     raw = scores("validation")
     recomputed = calibrated(raw, expected)
     retained = calibrated(raw, actual)
-    selected = thresholds(development["validation"].labels.to_numpy(), recomputed)
+    selected = _independent_validation_thresholds(development["validation"].labels.to_numpy(), recomputed)
     for key, value in selected.items():
         old = state["thresholds"][key]
         if value is None or old is None:

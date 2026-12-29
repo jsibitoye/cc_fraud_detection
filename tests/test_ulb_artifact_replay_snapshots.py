@@ -824,6 +824,34 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
 
 
 class SyntheticProducerRoundTripTests(unittest.TestCase):
+    def test_independent_validation_thresholds(self):
+        from research_pipeline.ulb_treatment_study import thresholds
+        from fractions import Fraction
+        rng = np.random.default_rng(20261229)
+        for n in (10, 101, 1001, 2001):
+            for _ in range(25):
+                labels = (rng.random(n) < .08).astype(np.int64)
+                labels[0], labels[1] = 0, 1
+                scores = rng.integers(0, 11, size=n) / 10
+                positive_count = int(labels.sum())
+                negative_count = n - positive_count
+                levels = sorted(set(scores.tolist()), reverse=True)
+                candidates = []
+                for level in levels:
+                    selected = scores >= level
+                    tp = int(np.count_nonzero(selected & (labels == 1)))
+                    fp = int(np.count_nonzero(selected & (labels == 0)))
+                    candidates.append((level, tp, fp))
+                expected = {'common_raw_0_50': .5, 'common_calibrated_0_50': .5}
+                best = max(candidates, key=lambda item: Fraction(2 * item[1], positive_count + item[1] + item[2]))
+                expected['validation_f1'] = best[0] if best[1] else None
+                for limit, key in ((1000, 'validation_fpr_0_001'), (100, 'validation_fpr_0_01')):
+                    allowed = [item for item in candidates if Fraction(item[2], negative_count) <= Fraction(1, limit)]
+                    best = max(allowed, key=lambda item: item[1], default=None)
+                    expected[key] = best[0] if best is not None and best[1] else None
+                self.assertEqual(replay._independent_validation_thresholds(labels, scores), expected)
+                self.assertEqual(thresholds(labels, scores), expected)
+
     def test_real_producer_artifacts_roundtrip(self):
         # Exercise all registered configurations with invented data only. Final
         # features have no labels; the three development roles are disjoint.
@@ -922,6 +950,19 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                     replay.replay(None, run, changed, full_cohort=True)
                     with self.assertRaisesRegex(ValueError, 'Frozen development policy differs'):
                         replay.replay(None, run, changed, full_cohort=True, verify_development_policies=True)
+                    # A shared threshold-selector defect must not certify itself.
+                    from research_pipeline.ulb_treatment_study import thresholds as producer_thresholds
+                    def compromised_selector(labels, scores):
+                        selected = producer_thresholds(labels, scores)
+                        selected['validation_f1'] = 0.0
+                        return selected
+                    calls = iter([True] + [False] * (len(ARMS) - 1))
+                    def selector_fault(labels, scores):
+                        return (compromised_selector(labels, scores) if next(calls)
+                                else producer_thresholds(labels, scores))
+                    with patch.object(replay, 'thresholds', side_effect=selector_fault, create=True):
+                        with self.assertRaisesRegex(ValueError, 'Frozen development policy differs'):
+                            replay.replay(None, run, changed, full_cohort=True, verify_development_policies=True)
                 finally:
                     for path, data in originals.items():
                         path.write_bytes(data)
