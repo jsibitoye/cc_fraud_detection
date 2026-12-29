@@ -20,7 +20,7 @@ from sklearn.preprocessing import StandardScaler
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, calibrated, matrix, name_for, positive, write_json,
+    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, calibrated, matrix, model_for, name_for, positive, write_json,
 )
 from scripts.run_ulb_treatments import binding
 
@@ -365,6 +365,23 @@ def _verify_fit_preprocessing(cohort, state, feature_kind, cache):
             raise ValueError(invalid)
 
 
+def _verify_estimator_configuration(state, arm):
+    """Check retained constructor metadata, not the provenance of training."""
+    actual = state.get("estimator")
+    expected = model_for(arm[0], arm[3])
+    invalid = "Frozen estimator configuration differs"
+    if type(actual) is not type(expected) or not np.array_equal(actual.classes_, [0, 1]):
+        raise ValueError(invalid)
+    # XGBoost represents its default missing-value marker with NaN.
+    def same(left, right):
+        return left == right or (isinstance(left, float) and isinstance(right, float)
+                                 and math.isnan(left) and math.isnan(right))
+    actual_params, expected_params = actual.get_params(), expected.get_params()
+    if (actual_params.keys() != expected_params.keys()
+            or any(not same(actual_params[key], value) for key, value in expected_params.items())):
+        raise ValueError(invalid)
+
+
 def replay(source, run, freeze_digest, *, full_cohort=False):
     final, root_identity = _frozen_manifest(run, freeze_digest)
     recorded = final["binding"]
@@ -448,6 +465,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             _validate_calibration(state.get("calibration"))
             if state["calibration"] != receipt["calibration"]:
                 raise ValueError(f"Checkpoint calibration metadata differs for {name}")
+            _verify_estimator_configuration(state, arm)
             _verify_fit_preprocessing(cohort, state, arm[2], fit_preprocessing)
             values = state["scaler"].transform(matrix(sample, arm[2], state["amount_reference"]))
             raw = _validate_replay_scores(positive(state["estimator"], values), old_raw)
@@ -480,6 +498,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             "evaluation_row_metadata_verified": len(features),
             "feature_overlap_membership_recomputed": True,
             "fit_preprocessing_recomputed": True,
+            "estimator_configuration_checked": True,
             "verification_scope": "full_cohort" if full_cohort else "fixed_sample",
             "artifacts_verified": len(results), "row_labels_accessed": False,
             "outcomes": results, "source_runtime": recorded, "site_packages_origin": str(joblib.__file__),

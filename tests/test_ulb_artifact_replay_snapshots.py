@@ -67,6 +67,7 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         patcher = patch.object(replay, '_verify_fit_preprocessing', create=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.start_patch(replay, '_verify_estimator_configuration', create=True)
 
     def start_patch(self, target, name, *args, **kwargs):
         p = patch.object(target, name, *args, **kwargs)
@@ -926,6 +927,31 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                             freeze['arms'][name_for(arm)] = sha256(checkpoint_path)
                             freeze_path.write_text(json.dumps(freeze))
                             with self.assertRaisesRegex(ValueError, 'Frozen fit preprocessing differs'):
+                                replay.replay(None, run, sha256(freeze_path), full_cohort=True)
+                        finally:
+                            for path, data in originals.items():
+                                path.write_bytes(data)
+                # Constructor metadata can contradict the frozen arm while the
+                # already-fitted coefficients still produce identical scores.
+                for field, replacement in (('random_state', 1703), ('C', 2)):
+                    target_arm = run / name_for(ARMS[0])
+                    model_path = target_arm / 'model.joblib'
+                    checkpoint_path = target_arm / 'checkpoint.json'
+                    freeze_path = run / 'freeze.json'
+                    originals = {path: path.read_bytes() for path in (model_path, checkpoint_path, freeze_path)}
+                    with self.subTest(estimator_parameter=field):
+                        try:
+                            state = replay.joblib.load(model_path)
+                            state['estimator'].set_params(**{field: replacement})
+                            replay.joblib.dump(state, model_path, compress=3)
+                            checkpoint = json.loads(checkpoint_path.read_text())
+                            checkpoint['artifact_size_bytes'] = model_path.stat().st_size
+                            checkpoint['artifacts']['model.joblib'] = sha256(model_path)
+                            checkpoint_path.write_text(json.dumps(checkpoint))
+                            freeze = json.loads(freeze_path.read_text())
+                            freeze['arms'][name_for(ARMS[0])] = sha256(checkpoint_path)
+                            freeze_path.write_text(json.dumps(freeze))
+                            with self.assertRaisesRegex(ValueError, 'Frozen estimator configuration differs'):
                                 replay.replay(None, run, sha256(freeze_path), full_cohort=True)
                         finally:
                             for path, data in originals.items():
