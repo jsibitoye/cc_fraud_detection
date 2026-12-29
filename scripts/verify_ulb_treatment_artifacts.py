@@ -16,6 +16,7 @@ import zipfile
 import joblib
 import numpy as np
 from threadpoolctl import threadpool_limits
+from sklearn.preprocessing import StandardScaler
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
@@ -332,6 +333,38 @@ def _verify_evaluation_rows(run, final, features, times, overlap):
                 raise ValueError(invalid)
 
 
+def _verify_fit_preprocessing(cohort, state, feature_kind, cache):
+    """Recompute the producer's fit-only scaler and amount reference, without labels."""
+    if feature_kind not in cache:
+        fit = cohort._mature("fit")
+        reference = np.sort(fit.Amount.to_numpy()) if feature_kind == "engineered_amount" else None
+        expected = StandardScaler().fit(matrix(fit, feature_kind, reference))
+        cache[feature_kind] = (reference, expected)
+    reference, expected = cache[feature_kind]
+    actual = state.get("scaler")
+    retained_reference = state.get("amount_reference")
+    invalid = "Frozen fit preprocessing differs"
+    if (type(actual) is not StandardScaler or actual.get_params() != expected.get_params()
+            or getattr(actual, "n_features_in_", None) != expected.n_features_in_
+            or not np.array_equal(getattr(actual, "n_samples_seen_", None), expected.n_samples_seen_)
+            or hasattr(actual, "feature_names_in_")):
+        raise ValueError(invalid)
+    if reference is None:
+        if retained_reference is not None:
+            raise ValueError(invalid)
+    elif (not isinstance(retained_reference, np.ndarray)
+          or retained_reference.dtype != reference.dtype
+          or not np.array_equal(retained_reference, reference)):
+        raise ValueError(invalid)
+    for field in ("mean_", "var_", "scale_"):
+        value = getattr(actual, field, None)
+        target = getattr(expected, field)
+        if (not isinstance(value, np.ndarray) or value.shape != target.shape
+                or value.dtype.kind != "f" or not np.isfinite(value).all()
+                or not np.allclose(value, target, rtol=1e-12, atol=1e-12)):
+            raise ValueError(invalid)
+
+
 def replay(source, run, freeze_digest, *, full_cohort=False):
     final, root_identity = _frozen_manifest(run, freeze_digest)
     recorded = final["binding"]
@@ -352,6 +385,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
         seconds, keys = times.to_numpy(), features.index.to_numpy()
     results = {}
     directories = {}
+    fit_preprocessing = {}
     with threadpool_limits(limits=1):
         for arm in ARMS:
             name = name_for(arm)
@@ -414,6 +448,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             _validate_calibration(state.get("calibration"))
             if state["calibration"] != receipt["calibration"]:
                 raise ValueError(f"Checkpoint calibration metadata differs for {name}")
+            _verify_fit_preprocessing(cohort, state, arm[2], fit_preprocessing)
             values = state["scaler"].transform(matrix(sample, arm[2], state["amount_reference"]))
             raw = _validate_replay_scores(positive(state["estimator"], values), old_raw)
             probability = _validate_replay_scores(calibrated(raw, state["calibration"]), old_probabilities)
@@ -444,6 +479,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False):
             "calibration_rows_checked_per_model": len(features),
             "evaluation_row_metadata_verified": len(features),
             "feature_overlap_membership_recomputed": True,
+            "fit_preprocessing_recomputed": True,
             "verification_scope": "full_cohort" if full_cohort else "fixed_sample",
             "artifacts_verified": len(results), "row_labels_accessed": False,
             "outcomes": results, "source_runtime": recorded, "site_packages_origin": str(joblib.__file__),
