@@ -439,6 +439,8 @@ def _verify_development_summary(final, development):
             or final.get("support_minima_met") is not all(
                 expected[role]["fraud"] >= minimum for role, minimum in minima.items())
             or final.get("evaluation_labels_accessed_by_freeze") is not False
+            # The registered study reused a previously exposed public holdout.
+            or final.get("previous_public_holdout_exposure") is not True
             or type(final.get("fitted_arms")) is not int
             or final["fitted_arms"] != len(ARMS)):
         raise ValueError("Frozen development summary differs")

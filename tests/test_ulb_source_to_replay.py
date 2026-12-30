@@ -78,7 +78,8 @@ class SourceToReplayTests(unittest.TestCase):
                                               for role, part in parts.items()},
                 'support_minima_met': all(int(parts[role].labels.sum()) >= minimum
                                          for role, minimum in (('fit', 100), ('calibration', 50), ('validation', 50))),
-                'evaluation_labels_accessed_by_freeze': False, 'fitted_arms': len(ARMS)})
+                'evaluation_labels_accessed_by_freeze': False, 'previous_public_holdout_exposure': True,
+                'fitted_arms': len(ARMS)})
             label_calls = []
             real_read = source._read_labels
             def traced(path, expected, row_ids):
@@ -101,13 +102,18 @@ class SourceToReplayTests(unittest.TestCase):
                 freeze = run / 'freeze.json'
                 original = freeze.read_bytes()
                 for field in ('development_label_support', 'support_minima_met',
-                              'evaluation_labels_accessed_by_freeze', 'fitted_arms'):
+                              'evaluation_labels_accessed_by_freeze', 'fitted_arms',
+                              'previous_public_holdout_exposure', 'missing_exposure', 'numeric_exposure'):
                     with self.subTest(freeze_summary=field):
                         altered = json.loads(original)
                         if field == 'development_label_support':
                             altered[field]['validation']['fraud'] += 1
                         elif field == 'fitted_arms':
                             altered[field] -= 1
+                        elif field == 'missing_exposure':
+                            del altered['previous_public_holdout_exposure']
+                        elif field == 'numeric_exposure':
+                            altered['previous_public_holdout_exposure'] = 1
                         else:
                             altered[field] = not altered[field]
                         freeze.write_text(json.dumps(altered))
@@ -117,12 +123,12 @@ class SourceToReplayTests(unittest.TestCase):
                                               verify_development_policies=True)
                         finally:
                             freeze.write_bytes(original)
-                self.assertEqual(label_calls, [dev_ids] * 5)
+                self.assertEqual(label_calls, [dev_ids] * 8)
                 with csv.open('ab') as out:
                     out.write(b'\n')
                 with self.assertRaisesRegex(ValueError, 'Source CSV SHA-256 differs'):
                     replay.replay(csv, run, anchor)
-                self.assertEqual(label_calls, [dev_ids] * 5)
+                self.assertEqual(label_calls, [dev_ids] * 8)
             print('Synthetic CSV qualification:', {'source': n, 'excluded_duplicates': 2,
                    'development': {k: len(v) for k,v in mature.items()}, 'final': len(assigned['final']),
                    'overlap': int(overlap.sum()), 'arms': len(ARMS), 'development_label_reads': len(label_calls)})

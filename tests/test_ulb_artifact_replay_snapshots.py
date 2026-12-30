@@ -906,6 +906,7 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                                                           for role, part in cohort.development().items()},
                                                       'support_minima_met': False,
                                                       'evaluation_labels_accessed_by_freeze': False,
+                                                      'previous_public_holdout_exposure': True,
                                                       'fitted_arms': len(ARMS)})
             # Only source acquisition and runtime binding are substituted. No
             # model loader, scorer, calibrator or artifact parser is mocked.
