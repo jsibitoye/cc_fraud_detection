@@ -134,6 +134,23 @@ class SourceToReplayTests(unittest.TestCase):
                 with injection, patch.object(replay, 'ARMS', (arm,)):
                     with self.assertRaisesRegex(ValueError, 'Frozen calibration scores differ'):
                         replay.replay(csv, faulty_run, faulty_anchor, full_cohort=True)
+                # A producer that selects the negative class must not certify
+                # its own frozen raw scores through a shared verifier helper.
+                wrong_positive = lambda model, values: model.predict_proba(values)[:, 0]
+                wrong_run = root / 'faulty-positive-class'
+                wrong_run.mkdir()
+                with patch.object(producer, 'positive', side_effect=wrong_positive):
+                    fit_arm(arm, binding, wrong_run / name_for(arm), parts['fit'],
+                            parts['calibration'], parts['validation'], final)
+                shutil.copyfile(row_archive, wrong_run / row_archive.name)
+                wrong_freeze = json.loads((run / 'freeze.json').read_text())
+                wrong_freeze['arms'] = {name_for(arm): sha256(wrong_run / name_for(arm) / 'checkpoint.json')}
+                wrong_anchor = write_json(wrong_run / 'freeze.json', wrong_freeze)
+                shared = replay.positive.__module__ == producer.__name__
+                injection = patch.object(replay, 'positive', side_effect=wrong_positive) if shared else nullcontext()
+                with injection, patch.object(replay, 'ARMS', (arm,)):
+                    with self.assertRaisesRegex(AssertionError, 'Not equal to tolerance'):
+                        replay.replay(csv, wrong_run, wrong_anchor, full_cohort=True)
                 # A new trusted digest authenticates bytes, not the truth of
                 # the freeze's scientific support claims. No final labels needed.
                 freeze = run / 'freeze.json'

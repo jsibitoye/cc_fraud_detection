@@ -22,7 +22,7 @@ from sklearn.preprocessing import StandardScaler
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, model_for, name_for, positive, write_json,
+    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, model_for, name_for, write_json,
 )
 from scripts.run_ulb_treatments import binding
 
@@ -462,6 +462,17 @@ def _verify_development_summary(final, development):
             or type(final.get("fitted_arms")) is not int
             or final["fitted_arms"] != len(ARMS)):
         raise ValueError("Frozen development summary differs")
+
+
+def positive(model, predictors):
+    """Extract the registered fraud class independently of producer scoring."""
+    if not np.array_equal(model.classes_, [0, 1]):
+        raise ValueError("Invalid replay class ordering")
+    values = np.asarray(model.predict_proba(predictors))
+    if (values.shape != (len(predictors), 2) or values.dtype.kind != "f"
+            or not np.isfinite(values).all() or np.any((values < 0) | (values > 1))):
+        raise ValueError("Invalid replay probability matrix")
+    return values[:, 1]
 
 
 def calibrated(probabilities, state):
