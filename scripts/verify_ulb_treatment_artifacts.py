@@ -356,15 +356,31 @@ def _verify_fit_preprocessing(cohort, state, feature_kind, cache):
     if feature_kind not in cache:
         fit = cohort._mature("fit")
         reference = np.sort(fit.Amount.to_numpy()) if feature_kind == "engineered_amount" else None
-        expected = StandardScaler().fit(matrix(fit, feature_kind, reference))
-        cache[feature_kind] = (reference, expected)
-    reference, expected = cache[feature_kind]
+        values = np.asarray(matrix(fit, feature_kind, reference), dtype=np.float64)
+        if values.ndim != 2 or not len(values) or not np.isfinite(values).all():
+            raise ValueError("Frozen fit preprocessing differs")
+        count, width = values.shape
+        # Independent two-pass population variance. Correct the residual
+        # centering error and apply the registered near-constant rule.
+        mean = np.mean(values, axis=0)
+        residual = values - mean
+        correction = residual.sum(axis=0)
+        variance = (np.square(residual).sum(axis=0) - correction**2 / count) / count
+        variance = np.maximum(variance, 0.0)
+        eps = np.finfo(np.float64).eps
+        constant = variance <= count * eps * variance + (count * mean * eps)**2
+        scale = np.where(constant, 1.0, np.sqrt(variance))
+        expected = {"mean_": mean, "var_": variance, "scale_": scale}
+        if not all(np.isfinite(value).all() for value in expected.values()):
+            raise ValueError("Frozen fit preprocessing differs")
+        cache[feature_kind] = (reference, expected, count, width)
+    reference, expected, count, width = cache[feature_kind]
     actual = state.get("scaler")
     retained_reference = state.get("amount_reference")
     invalid = "Frozen fit preprocessing differs"
-    if (type(actual) is not StandardScaler or actual.get_params() != expected.get_params()
-            or getattr(actual, "n_features_in_", None) != expected.n_features_in_
-            or not np.array_equal(getattr(actual, "n_samples_seen_", None), expected.n_samples_seen_)
+    if (type(actual) is not StandardScaler or actual.get_params() != StandardScaler().get_params()
+            or getattr(actual, "n_features_in_", None) != width
+            or not np.array_equal(getattr(actual, "n_samples_seen_", None), count)
             or hasattr(actual, "feature_names_in_")):
         raise ValueError(invalid)
     if reference is None:
@@ -376,7 +392,7 @@ def _verify_fit_preprocessing(cohort, state, feature_kind, cache):
         raise ValueError(invalid)
     for field in ("mean_", "var_", "scale_"):
         value = getattr(actual, field, None)
-        target = getattr(expected, field)
+        target = expected[field]
         if (not isinstance(value, np.ndarray) or value.shape != target.shape
                 or value.dtype.kind != "f" or not np.isfinite(value).all()
                 or not np.allclose(value, target, rtol=1e-12, atol=1e-12)):

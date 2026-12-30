@@ -825,6 +825,28 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
 
 
 class SyntheticProducerRoundTripTests(unittest.TestCase):
+    def test_fit_preprocessing_rejects_shared_mean_defect(self):
+        from sklearn.preprocessing import StandardScaler
+        fit = pd.DataFrame({'Amount': [0., 2., 2., 5., 10.]})
+        cohort = SimpleNamespace(_mature=lambda role: fit)
+        original_fit = StandardScaler.fit
+        def shifted(scaler, *args, **kwargs):
+            result = original_fit(scaler, *args, **kwargs)
+            result.mean_ += 0.25
+            return result
+        with patch.object(StandardScaler, 'fit', shifted):
+            state = {'amount_reference': None,
+                     'scaler': StandardScaler().fit(fit.Amount.to_numpy()[:, None])}
+            with self.assertRaisesRegex(ValueError, 'Frozen fit preprocessing differs'):
+                replay._verify_fit_preprocessing(cohort, state, 'amount', {})
+        # Ordinary, constant, and numerically near-constant feature columns.
+        for values in ([0., 2., 2., 5., 10.], [7.] * 5,
+                       [1e12, 1e12 + 0.0001, 1e12, 1e12, 1e12]):
+            fit = pd.DataFrame({'Amount': values})
+            state = {'amount_reference': None,
+                     'scaler': StandardScaler().fit(fit.Amount.to_numpy()[:, None])}
+            replay._verify_fit_preprocessing(cohort, state, 'amount', {})
+
     def test_fit_only_ecdf_rejects_shared_left_boundary_defect(self):
         from research_pipeline import ulb_treatment_study as producer
         from sklearn.preprocessing import StandardScaler
