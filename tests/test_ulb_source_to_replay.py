@@ -97,6 +97,21 @@ class SourceToReplayTests(unittest.TestCase):
                 self.assertEqual(label_calls, [dev_ids])
                 self.assertFalse(result['final_labels_accessed'])
                 self.assertTrue(all(not any(o['review_budget_membership_mismatches'].values()) for o in result['outcomes'].values()))
+                # The producer and verifier must not certify the same faulty
+                # calibration helper. Fit a real synthetic arm with an invented
+                # wrong policy, then test it against the registered calibration.
+                from research_pipeline import ulb_treatment_study as producer
+                arm = ARMS[0]
+                fault = {"kind": "sigmoid", "slope": 1.0, "intercept": 0.0}
+                bad_path = root / 'faulty-calibration'
+                with patch.object(producer, 'calibrate', return_value=fault):
+                    fit_arm(arm, binding, bad_path, parts['fit'], parts['calibration'], parts['validation'], final)
+                state = replay.joblib.load(bad_path / 'model.joblib')
+                checkpoint = json.loads((bad_path / 'checkpoint.json').read_text())
+                self.assertEqual(state['calibration'], fault)
+                with patch.object(replay, 'calibrate', return_value=fault, create=True):
+                    with self.assertRaisesRegex(ValueError, 'Frozen development policy differs'):
+                        replay._verify_development_policies(state, checkpoint, arm, parts)
                 # A new trusted digest authenticates bytes, not the truth of
                 # the freeze's scientific support claims. No final labels needed.
                 freeze = run / 'freeze.json'

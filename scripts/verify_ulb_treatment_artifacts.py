@@ -16,11 +16,13 @@ import zipfile
 import joblib
 import numpy as np
 from threadpoolctl import threadpool_limits
+from scipy.special import logit
+from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, calibrate, calibrated, matrix, model_for, name_for, positive, write_json,
+    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, calibrated, matrix, model_for, name_for, positive, write_json,
 )
 from scripts.run_ulb_treatments import binding
 
@@ -446,6 +448,21 @@ def _verify_development_summary(final, development):
         raise ValueError("Frozen development summary differs")
 
 
+def _registered_calibration(scores, labels):
+    """Reconstruct the protocol's calibrator without the producer policy helper.
+
+    This deliberately uses the same pinned numerical solver, not an independent
+    solver: compare the registered input clipping, fit and fallback semantics.
+    """
+    log_odds = logit(np.clip(scores, 1e-7, 1 - 1e-7)).reshape(-1, 1)
+    fitted = LogisticRegression(C=1000, solver="lbfgs", max_iter=1000).fit(log_odds, labels)
+    slope = float(fitted.coef_[0, 0])
+    if slope <= 0:
+        return {"kind": "intercept_only_nonpositive_slope", "slope": 0.0,
+                "intercept": float(logit(labels.mean())), "fitted_slope": slope}
+    return {"kind": "sigmoid", "slope": slope, "intercept": float(fitted.intercept_[0])}
+
+
 def _verify_development_policies(state, receipt, arm, development):
     """Replay the registered policy on mature development labels, never final labels."""
     invalid = "Frozen development policy differs"
@@ -474,7 +491,7 @@ def _verify_development_policies(state, receipt, arm, development):
         values = state["scaler"].transform(matrix(part.features, arm[2], state["amount_reference"]))
         return _validate_replay_scores(positive(state["estimator"], values), part.labels.to_numpy())
     actual = state["calibration"]
-    expected = calibrate(scores("calibration"), development["calibration"].labels.to_numpy())
+    expected = _registered_calibration(scores("calibration"), development["calibration"].labels.to_numpy())
     if (actual.keys() != expected.keys() or actual["kind"] != expected["kind"]
             or any(not math.isclose(actual[key], expected[key], rel_tol=0, abs_tol=1e-12)
                    for key in expected if key != "kind")):
