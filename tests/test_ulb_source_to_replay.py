@@ -112,6 +112,28 @@ class SourceToReplayTests(unittest.TestCase):
                 with patch.object(replay, 'calibrate', return_value=fault, create=True):
                     with self.assertRaisesRegex(ValueError, 'Frozen development policy differs'):
                         replay._verify_development_policies(state, checkpoint, arm, parts)
+                # A shared score-application defect must not validate its own
+                # frozen probabilities, even if the model and calibration fit
+                # are genuine. Limit this isolated replay to one synthetic arm.
+                from contextlib import nullcontext
+                import shutil
+                fault = lambda raw, _: np.full_like(raw, 0.99)
+                faulty_run = root / 'faulty-application'
+                faulty_run.mkdir()
+                with patch.object(producer, 'calibrated', side_effect=fault):
+                    fit_arm(arm, binding, faulty_run / name_for(arm), parts['fit'],
+                            parts['calibration'], parts['validation'], final)
+                shutil.copyfile(row_archive, faulty_run / row_archive.name)
+                faulty_freeze = json.loads((run / 'freeze.json').read_text())
+                faulty_freeze['arms'] = {name_for(arm): sha256(faulty_run / name_for(arm) / 'checkpoint.json')}
+                faulty_anchor = write_json(faulty_run / 'freeze.json', faulty_freeze)
+                # Simulate the shared imported producer helper only if replay
+                # still uses it. A separately implemented verifier is untouched.
+                shared = (replay.calibrated.__module__ == producer.__name__)
+                injection = patch.object(replay, 'calibrated', side_effect=fault) if shared else nullcontext()
+                with injection, patch.object(replay, 'ARMS', (arm,)):
+                    with self.assertRaisesRegex(ValueError, 'Frozen calibration scores differ'):
+                        replay.replay(csv, faulty_run, faulty_anchor, full_cohort=True)
                 # A new trusted digest authenticates bytes, not the truth of
                 # the freeze's scientific support claims. No final labels needed.
                 freeze = run / 'freeze.json'

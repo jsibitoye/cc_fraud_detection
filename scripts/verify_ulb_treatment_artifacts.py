@@ -16,13 +16,13 @@ import zipfile
 import joblib
 import numpy as np
 from threadpoolctl import threadpool_limits
-from scipy.special import logit
+from scipy.special import expit, logit
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, calibrated, matrix, model_for, name_for, positive, write_json,
+    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, matrix, model_for, name_for, positive, write_json,
 )
 from scripts.run_ulb_treatments import binding
 
@@ -446,6 +446,11 @@ def _verify_development_summary(final, development):
             or type(final.get("fitted_arms")) is not int
             or final["fitted_arms"] != len(ARMS)):
         raise ValueError("Frozen development summary differs")
+
+
+def calibrated(probabilities, state):
+    """Apply the registered sigmoid independently of the producer helper."""
+    return expit(state["intercept"] + state["slope"] * logit(np.clip(probabilities, 1e-7, 1 - 1e-7)))
 
 
 def _registered_calibration(scores, labels):
