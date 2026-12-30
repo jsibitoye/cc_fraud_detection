@@ -9,6 +9,7 @@ on:
       - 'scripts/output_guard.py'
       - 'research_pipeline/ulb_*.py'
       - 'tests/test_ulb_artifact_replay_snapshots.py'
+      - 'tests/test_ulb_source_to_replay.py'
       - 'tests/test_ulb_treatment_study.py'
       - 'requirements-research-win-amd64.txt'
       - 'requirements-scoring-win-amd64.txt'
@@ -23,6 +24,7 @@ on:
       - 'scripts/output_guard.py'
       - 'research_pipeline/ulb_*.py'
       - 'tests/test_ulb_artifact_replay_snapshots.py'
+      - 'tests/test_ulb_source_to_replay.py'
       - 'tests/test_ulb_treatment_study.py'
       - 'requirements-research-win-amd64.txt'
       - 'requirements-scoring-win-amd64.txt'
@@ -68,4 +70,5 @@ jobs:
       - name: Verify ULB replay snapshot and treatment contracts
         run: |
           python -B -m unittest discover -s tests -p 'test_ulb_artifact_replay_snapshots.py' -v
+          python -B -m unittest discover -s tests -p 'test_ulb_source_to_replay.py' -v
           python -B -m unittest discover -s tests -p 'test_ulb_treatment_study.py' -v
