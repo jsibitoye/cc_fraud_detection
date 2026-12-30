@@ -824,6 +824,30 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
 
 
 class SyntheticProducerRoundTripTests(unittest.TestCase):
+    def test_fit_only_ecdf_rejects_shared_left_boundary_defect(self):
+        from research_pipeline import ulb_treatment_study as producer
+        from sklearn.preprocessing import StandardScaler
+        from contextlib import nullcontext
+        fit = pd.DataFrame({'Amount': [0., 2., 2., 5., 10.]})
+        reference = np.sort(fit.Amount.to_numpy())
+        cohort = SimpleNamespace(_mature=lambda role: fit)
+        def wrong(frame, kind, ref):
+            amount = frame.Amount.to_numpy()
+            return np.column_stack((amount, np.log1p(amount),
+                                    np.searchsorted(ref, amount, side='left') / len(ref)))
+        state = {'amount_reference': reference,
+                 'scaler': StandardScaler().fit(wrong(fit, 'engineered_amount', reference))}
+        shared = replay.matrix.__module__ == producer.__name__
+        injection = patch.object(replay, 'matrix', side_effect=wrong) if shared else nullcontext()
+        with injection, self.assertRaisesRegex(ValueError, 'Frozen fit preprocessing differs'):
+            replay._verify_fit_preprocessing(cohort, state, 'engineered_amount', {})
+        state['scaler'] = StandardScaler().fit(producer.matrix(fit, 'engineered_amount', reference))
+        replay._verify_fit_preprocessing(cohort, state, 'engineered_amount', {})
+        # Explicit tie and out-of-range boundary contract, including zero.
+        query = pd.DataFrame({'Amount': [-0., 1., 2., 3., 10., 11.]})
+        np.testing.assert_array_equal(replay.matrix(query, 'engineered_amount', reference)[:, 2],
+                                      [.2, .2, .6, .6, 1., 1.])
+
     def test_independent_validation_thresholds(self):
         from research_pipeline.ulb_treatment_study import thresholds
         from fractions import Fraction

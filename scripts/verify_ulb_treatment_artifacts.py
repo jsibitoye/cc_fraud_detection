@@ -22,7 +22,7 @@ from sklearn.preprocessing import StandardScaler
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, matrix, model_for, name_for, positive, write_json,
+    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, model_for, name_for, positive, write_json,
 )
 from scripts.run_ulb_treatments import binding
 
@@ -333,6 +333,22 @@ def _verify_evaluation_rows(run, final, features, times, overlap):
             if key in expected and (not np.isfinite(values).all()
                                     or not np.array_equal(values, expected[key])):
                 raise ValueError(invalid)
+
+
+def matrix(frame, features, amount_reference):
+    """Reconstruct the registered feature ordering and right-inclusive ECDF."""
+    if features == "full":
+        return frame.loc[:, list(ULB_FEATURES)].to_numpy()
+    amount = frame.Amount.to_numpy()
+    if features == "amount":
+        return amount[:, None]
+    if features != "engineered_amount":
+        raise ValueError("Unknown registered feature kind")
+    # Use a separate binary-search implementation; ties count at or below.
+    from bisect import bisect_right
+    ranks = np.fromiter((bisect_right(amount_reference, value) for value in amount),
+                        dtype=np.int64, count=len(amount))
+    return np.column_stack((amount, np.log1p(amount), ranks / len(amount_reference)))
 
 
 def _verify_fit_preprocessing(cohort, state, feature_kind, cache):
