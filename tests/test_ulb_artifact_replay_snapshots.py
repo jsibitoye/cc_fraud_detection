@@ -60,6 +60,7 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.start_patch(replay, 'binding', return_value=self.recorded)
         self.start_patch(replay, 'load_ulb', return_value=cohort)
         self.start_patch(replay, 'matrix', side_effect=lambda sample, *_: sample.Amount.to_numpy())
+        self.start_patch(replay, '_scaled_predictors', side_effect=lambda _, sample, __: sample.Amount.to_numpy())
         self.start_patch(replay, 'positive', side_effect=lambda _, values: values)
         self.start_patch(replay, 'calibrated', side_effect=lambda values, _: values)
         # These byte-path tests use a stub model/scaler; actual fitted-state

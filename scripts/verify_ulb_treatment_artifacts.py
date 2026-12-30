@@ -383,6 +383,21 @@ def _verify_fit_preprocessing(cohort, state, feature_kind, cache):
             raise ValueError(invalid)
 
 
+def _scaled_predictors(state, frame, feature_kind):
+    """Apply the registered fit-only standardization without producer transform."""
+    scaler = state["scaler"]
+    values = np.array(matrix(frame, feature_kind, state["amount_reference"]),
+                      dtype=np.float64, copy=True)
+    if (values.ndim != 2 or values.shape[1] != scaler.n_features_in_
+            or not np.isfinite(values).all() or np.any(scaler.scale_ <= 0)):
+        raise ValueError("Invalid replay standardization inputs")
+    values -= scaler.mean_
+    values /= scaler.scale_
+    if not np.isfinite(values).all():
+        raise ValueError("Invalid replay standardized predictors")
+    return values
+
+
 def _verify_estimator_configuration(state, arm):
     """Check retained constructor metadata, not the provenance of training."""
     actual = state.get("estimator")
@@ -520,7 +535,7 @@ def _verify_development_policies(state, receipt, arm, development):
         raise ValueError(invalid)
     def scores(role):
         part = development[role]
-        values = state["scaler"].transform(matrix(part.features, arm[2], state["amount_reference"]))
+        values = _scaled_predictors(state, part.features, arm[2])
         return _validate_replay_scores(positive(state["estimator"], values), part.labels.to_numpy())
     actual = state["calibration"]
     expected = _registered_calibration(scores("calibration"), development["calibration"].labels.to_numpy())
@@ -633,7 +648,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
             _verify_fit_preprocessing(cohort, state, arm[2], fit_preprocessing)
             if development is not None:
                 _verify_development_policies(state, receipt, arm, development)
-            values = state["scaler"].transform(matrix(sample, arm[2], state["amount_reference"]))
+            values = _scaled_predictors(state, sample, arm[2])
             raw = _validate_replay_scores(positive(state["estimator"], values), old_raw)
             probability = _validate_replay_scores(calibrated(raw, state["calibration"]), old_probabilities)
             np.testing.assert_allclose(raw, old_raw, rtol=0, atol=1e-12)

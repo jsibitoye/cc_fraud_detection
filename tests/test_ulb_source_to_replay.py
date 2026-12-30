@@ -151,6 +151,24 @@ class SourceToReplayTests(unittest.TestCase):
                 with injection, patch.object(replay, 'ARMS', (arm,)):
                     with self.assertRaisesRegex(AssertionError, 'Not equal to tolerance'):
                         replay.replay(csv, wrong_run, wrong_anchor, full_cohort=True)
+                # A shared scaler application error can keep fitted metadata
+                # intact while shifting every predictor passed to the estimator.
+                from sklearn.preprocessing import StandardScaler
+                original_transform = StandardScaler.transform
+                def shifted(scaler, values, *args, **kwargs):
+                    return original_transform(scaler, values, *args, **kwargs) + 0.25
+                shifted_run = root / 'faulty-scaling'
+                shifted_run.mkdir()
+                with patch.object(StandardScaler, 'transform', shifted):
+                    fit_arm(arm, binding, shifted_run / name_for(arm), parts['fit'],
+                            parts['calibration'], parts['validation'], final)
+                    shutil.copyfile(row_archive, shifted_run / row_archive.name)
+                    shifted_freeze = json.loads((run / 'freeze.json').read_text())
+                    shifted_freeze['arms'] = {name_for(arm): sha256(shifted_run / name_for(arm) / 'checkpoint.json')}
+                    shifted_anchor = write_json(shifted_run / 'freeze.json', shifted_freeze)
+                    with patch.object(replay, 'ARMS', (arm,)):
+                        with self.assertRaisesRegex(AssertionError, 'Not equal to tolerance'):
+                            replay.replay(csv, shifted_run, shifted_anchor, full_cohort=True)
                 # A new trusted digest authenticates bytes, not the truth of
                 # the freeze's scientific support claims. No final labels needed.
                 freeze = run / 'freeze.json'
