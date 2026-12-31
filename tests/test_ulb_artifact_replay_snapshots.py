@@ -825,6 +825,21 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
 
 
 class SyntheticProducerRoundTripTests(unittest.TestCase):
+    def test_probability_rows_form_binary_distribution(self):
+        predictors = np.zeros((3, 1))
+        good = np.array([[0.2, 0.8], [0.0, 1.0], [1.0, 0.0]], dtype=np.float32)
+        model = SimpleNamespace(classes_=np.array([0, 1]), predict_proba=lambda _: good)
+        np.testing.assert_array_equal(replay.positive(model, predictors), good[:, 1])
+        # The fraud column alone is unchanged; malformed legitimate-class
+        # probabilities must not be silently accepted by scientific replay.
+        for legitimate in (0.7, 0.0):
+            bad = good.copy()
+            bad[0, 0] = legitimate
+            model.predict_proba = lambda _, bad=bad: bad
+            with self.subTest(legitimate=legitimate):
+                with self.assertRaisesRegex(ValueError, "Invalid replay probability matrix"):
+                    replay.positive(model, predictors)
+
     def test_estimator_configuration_rejects_shared_factory_defect(self):
         from research_pipeline.ulb_treatment_study import model_for
         from threadpoolctl import threadpool_limits

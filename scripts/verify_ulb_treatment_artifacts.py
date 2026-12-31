@@ -524,7 +524,9 @@ def positive(model, predictors):
         raise ValueError("Invalid replay class ordering")
     values = np.asarray(model.predict_proba(predictors))
     if (values.shape != (len(predictors), 2) or values.dtype.kind != "f"
-            or not np.isfinite(values).all() or np.any((values < 0) | (values > 1))):
+            or not np.isfinite(values).all() or np.any((values < 0) | (values > 1))
+            or not np.allclose(values.sum(axis=1, dtype=np.float64), 1.0,
+                               rtol=0, atol=2 * np.finfo(np.float32).eps)):
         raise ValueError("Invalid replay probability matrix")
     return values[:, 1]
 
