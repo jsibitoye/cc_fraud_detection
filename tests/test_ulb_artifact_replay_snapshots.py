@@ -825,6 +825,28 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
 
 
 class SyntheticProducerRoundTripTests(unittest.TestCase):
+    def test_estimator_configuration_rejects_shared_factory_defect(self):
+        from research_pipeline.ulb_treatment_study import model_for
+        from threadpoolctl import threadpool_limits
+
+        rng = np.random.default_rng(20261230)
+        predictors = rng.normal(size=(64, 3))
+        labels = np.tile([0, 1], 32)
+        with threadpool_limits(limits=1):
+            for family, changes in (("logistic", {"C": 10}),
+                                    ("tree", {"max_depth": 3}),
+                                    ("forest", {"n_estimators": 5}),
+                                    ("xgboost", {"n_estimators": 5}),
+                                    ("catboost", {"iterations": 5})):
+                with self.subTest(family=family):
+                    arm = (family, "unweighted", "full", 1702)
+                    bad = model_for(family, 1702).set_params(**changes).fit(predictors, labels)
+                    # The old verifier used the same factory as the producer.
+                    # A shared wrong constructor must not certify itself.
+                    with patch.object(replay, "model_for", return_value=bad, create=True):
+                        with self.assertRaisesRegex(ValueError, "Frozen estimator configuration differs"):
+                            replay._verify_estimator_configuration({"estimator": bad}, arm)
+
     def test_fit_preprocessing_rejects_shared_mean_defect(self):
         from sklearn.preprocessing import StandardScaler
         fit = pd.DataFrame({'Amount': [0., 2., 2., 5., 10.]})

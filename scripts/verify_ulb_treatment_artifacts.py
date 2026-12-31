@@ -17,12 +17,16 @@ import joblib
 import numpy as np
 from threadpoolctl import threadpool_limits
 from scipy.special import expit, logit
+from catboost import CatBoostClassifier
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
+from sklearn.tree import DecisionTreeClassifier
+from xgboost import XGBClassifier
 
 from research_pipeline.ulb_benchmark import load_ulb
 from research_pipeline.ulb_treatment_study import (
-    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, model_for, name_for, write_json,
+    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, name_for, write_json,
 )
 from scripts.run_ulb_treatments import binding
 
@@ -417,8 +421,27 @@ def _scaled_predictors(state, frame, feature_kind):
 def _verify_estimator_configuration(state, arm):
     """Check retained constructor metadata, not the provenance of training."""
     actual = state.get("estimator")
-    expected = model_for(arm[0], arm[3])
     invalid = "Frozen estimator configuration differs"
+    # Encode the registered constructor settings separately from the producer.
+    # Defaults still come from the exact bound estimator runtime, not a
+    # second training implementation or proof of fitted-weight provenance.
+    family, _, _, seed = arm
+    if family == "catboost":
+        expected = CatBoostClassifier(iterations=80, depth=4, learning_rate=0.1, l2_leaf_reg=3,
+                                      loss_function="Logloss", thread_count=1, random_seed=seed,
+                                      allow_writing_files=False, verbose=False)
+    elif family == "xgboost":
+        expected = XGBClassifier(n_estimators=50, max_depth=3, learning_rate=0.1, tree_method="hist",
+                                 n_jobs=1, random_state=seed, eval_metric="logloss")
+    elif family == "forest":
+        expected = RandomForestClassifier(n_estimators=30, max_depth=8, min_samples_leaf=10,
+                                          n_jobs=1, random_state=seed)
+    elif family == "tree":
+        expected = DecisionTreeClassifier(max_depth=6, min_samples_leaf=20, random_state=seed)
+    elif family == "logistic":
+        expected = LogisticRegression(C=1, solver="lbfgs", max_iter=1000, random_state=seed)
+    else:
+        raise ValueError(invalid)
     if type(actual) is not type(expected) or not np.array_equal(actual.classes_, [0, 1]):
         raise ValueError(invalid)
     # XGBoost represents its default missing-value marker with NaN.
