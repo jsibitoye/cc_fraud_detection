@@ -59,6 +59,7 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.start_patch(replay, 'ARMS', (self.arm,))
         self.start_patch(replay, 'binding', return_value=self.recorded)
         self.start_patch(replay, 'load_ulb', return_value=cohort)
+        self.start_patch(replay, '_verify_chronology', create=True)
         self.start_patch(replay, 'matrix', side_effect=lambda sample, *_: sample.Amount.to_numpy())
         self.start_patch(replay, '_scaled_predictors', side_effect=lambda _, sample, __: sample.Amount.to_numpy())
         self.start_patch(replay, 'positive', side_effect=lambda _, values: values)
@@ -825,6 +826,29 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
 
 
 class SyntheticProducerRoundTripTests(unittest.TestCase):
+    def test_independent_chronology_rejects_shared_boundary_and_maturity_defects(self):
+        from research_pipeline import ulb_benchmark as producer
+        n = 4000
+        frame = pd.DataFrame({name: np.arange(n, dtype=float) for name in producer.ULB_FEATURES})
+        frame.insert(0, "Time", (np.arange(n) // 7) * 180.0)
+        frame.index.name = producer.ROW_ID
+        good = producer.UlbCohort(Path("unused"), "0" * 64, frame)
+        with patch.object(producer, "_read_labels", side_effect=AssertionError("Unexpected label read")):
+            # A consistent upstream fault must not redefine the registered split.
+            for name, context in (
+                ("boundary", patch.object(producer, "PARTITION_PERCENTAGES", (59, 75, 85))),
+                ("maturity", patch.object(producer, "LABEL_DELAY_SECONDS", 0)),
+            ):
+                with self.subTest(name=name), context:
+                    bad = producer.UlbCohort(Path("unused"), "0" * 64, frame)
+                    if hasattr(replay, "_verify_chronology"):
+                        with self.assertRaisesRegex(ValueError, "Frozen chronological partition differs"):
+                            replay._verify_chronology(bad)
+                    else:
+                        self.fail("Shared chronological defect is not independently checked")
+            if hasattr(replay, "_verify_chronology"):
+                replay._verify_chronology(good)
+
     def test_registered_replay_matrix_does_not_inherit_producer_constants(self):
         import importlib.util
         from research_pipeline import ulb_treatment_study as producer
@@ -1018,7 +1042,7 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                                                       'fitted_arms': len(ARMS)})
             # Only source acquisition and runtime binding are substituted. No
             # model loader, scorer, calibrator or artifact parser is mocked.
-            with patch.object(replay, 'binding', return_value=binding), patch.object(replay, 'load_ulb', return_value=cohort):
+            with patch.object(replay, 'binding', return_value=binding), patch.object(replay, 'load_ulb', return_value=cohort), patch.object(replay, '_verify_chronology', create=True):
                 custody = replay.verify_custody(run, anchor)
                 self.assertEqual(custody['arms_hash_verified'], 31)
                 self.assertFalse(custody['model_deserialization_performed'])

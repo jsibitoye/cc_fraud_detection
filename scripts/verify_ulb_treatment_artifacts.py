@@ -609,12 +609,44 @@ def _verify_development_policies(state, receipt, arm, development):
             raise ValueError(invalid)
 
 
+def _verify_chronology(cohort):
+    """Independently check registered boundaries and maturity before labels are read."""
+    retained = cohort._predictors
+    times = retained.Time.to_numpy()
+    ids = retained.index.to_numpy()
+    invalid = "Frozen chronological partition differs"
+    if (len(times) < 4 or not retained.index.is_unique or not np.isfinite(times).all()
+            or np.any(times[1:] < times[:-1])
+            or np.any((times[1:] == times[:-1]) & (ids[1:] <= ids[:-1]))):
+        raise ValueError(invalid)
+    ends = [0]
+    for percentage in (60, 75, 85):
+        target = (len(times) * percentage + 99) // 100
+        ends.append(int(np.count_nonzero(times <= times[target - 1])))
+    ends.append(len(times))
+    for role, start, end in zip(("fit", "calibration", "validation", "final"), ends, ends[1:]):
+        if start >= end:
+            raise ValueError(invalid)
+        assigned = retained.iloc[start:end]
+        if not cohort._rows(role).equals(assigned):
+            raise ValueError(invalid)
+        if role != "final":
+            mature = assigned.iloc[np.flatnonzero(times[start:end] <= times[end - 1] - 3600)]
+            if mature.empty or not cohort._mature(role).equals(mature):
+                raise ValueError(invalid)
+    final = retained.iloc[ends[-2]:]
+    if (not cohort.final_features().equals(final.loc[:, list(ULB_FEATURES)])
+            or not cohort.final_time().equals(final.Time)):
+        raise ValueError(invalid)
+
+
 def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_policies=False):
     final, root_identity = _frozen_manifest(run, freeze_digest)
     recorded = final["binding"]
     if binding(recorded["project_revision_at_start"]) != recorded:
         raise ValueError("Runtime packages or exact scoring sources differ from the trusted freeze")
     cohort = load_ulb(source, SOURCE_SHA256)
+    _verify_chronology(cohort)
     if cohort.metadata() != final["cohort"]:
         raise ValueError("Independent replay has a different cohort")
     features = cohort.final_features()
