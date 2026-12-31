@@ -825,6 +825,30 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
 
 
 class SyntheticProducerRoundTripTests(unittest.TestCase):
+    def test_registered_replay_matrix_does_not_inherit_producer_constants(self):
+        import importlib.util
+        from research_pipeline import ulb_treatment_study as producer
+        columns = tuple(f"V{i}" for i in range(1, 29)) + ("Amount",)
+        expected_arms = tuple((family, treatment, "full", 1702)
+                              for family in ("logistic", "tree", "forest", "xgboost", "catboost")
+                              for treatment in ("unweighted", "weighted", "random_over", "random_under", "smote")) + tuple(
+                              (family, "unweighted", kind, 1702)
+                              for family in ("logistic", "catboost") for kind in ("amount", "engineered_amount")) + (
+                              ("logistic", "smote", "full", 1703), ("logistic", "smote", "full", 1704))
+        with patch.object(producer, "ULB_FEATURES", columns[::-1]), \
+                patch.object(producer, "ARMS", expected_arms[:-1]), \
+                patch.object(producer, "QUOTAS", (1, 2)):
+            spec = importlib.util.spec_from_file_location("independent_replay_probe", replay.__file__)
+            probe = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(probe)
+            frame = pd.DataFrame([np.arange(29)], columns=columns)
+            with self.subTest("feature order"):
+                np.testing.assert_array_equal(probe.matrix(frame, "full", None), [np.arange(29)])
+            with self.subTest("arm membership"):
+                self.assertEqual(probe.ARMS, expected_arms)
+            with self.subTest("review quotas"):
+                self.assertEqual(probe.QUOTAS, (25, 50, 100, 200))
+
     def test_probability_rows_form_binary_distribution(self):
         predictors = np.zeros((3, 1))
         good = np.array([[0.2, 0.8], [0.0, 1.0], [1.0, 0.0]], dtype=np.float32)

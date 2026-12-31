@@ -25,10 +25,20 @@ from sklearn.tree import DecisionTreeClassifier
 from xgboost import XGBClassifier
 
 from research_pipeline.ulb_benchmark import load_ulb
-from research_pipeline.ulb_treatment_study import (
-    ARMS, QUOTAS, SOURCE_SHA256, ULB_FEATURES, name_for, write_json,
-)
+from research_pipeline.ulb_treatment_study import SOURCE_SHA256, name_for, write_json
 from scripts.run_ulb_treatments import binding
+
+# Independently encode the frozen treatment protocol, not the producer's
+# mutable configuration. A shared omission or reordered feature list must
+# not certify itself during replay. Keep the original producer bytes pinned.
+ULB_FEATURES = tuple(f"V{i}" for i in range(1, 29)) + ("Amount",)
+QUOTAS = (25, 50, 100, 200)
+ARMS = tuple((family, treatment, "full", 1702)
+             for family in ("logistic", "tree", "forest", "xgboost", "catboost")
+             for treatment in ("unweighted", "weighted", "random_over", "random_under", "smote")) + tuple(
+             (family, "unweighted", kind, 1702)
+             for family in ("logistic", "catboost") for kind in ("amount", "engineered_amount")) + (
+             ("logistic", "smote", "full", 1703), ("logistic", "smote", "full", 1704))
 
 
 def _reparse_point(info):
