@@ -15,6 +15,27 @@ from scripts import verify_ulb_treatment_artifacts as replay
 
 
 class SourceToReplayTests(unittest.TestCase):
+    def test_replay_development_label_identity_and_domain(self):
+        roles = ("fit", "calibration", "validation")
+        rows = {role: pd.DataFrame({"Time": [float(i)], **{name: [0.0] for name in source.ULB_FEATURES}},
+                                   index=pd.Index([i], name=source.ROW_ID))
+                for i, role in enumerate(roles)}
+        ids = pd.Index([0, 1, 2], name=source.ROW_ID)
+        valid = pd.Series([0, 1, 0], index=ids, dtype=np.int8)
+        with patch.object(source, "_read_labels", return_value=valid) as reader:
+            parts = replay._development_for_replay(Path("unused.csv"), rows)
+            reader.assert_called_once()
+            self.assertTrue(reader.call_args.args[2].equals(ids))
+            self.assertEqual([int(parts[role].labels.iloc[0]) for role in roles], [0, 1, 0])
+        for bad in (valid.iloc[::-1], valid.iloc[:-1], valid.replace(1, 2)):
+            with self.subTest(labels=bad.tolist()), patch.object(source, "_read_labels", return_value=bad):
+                with self.assertRaisesRegex(ValueError, "Replay development labels differ"):
+                    replay._development_for_replay(Path("unused.csv"), rows)
+        duplicated = dict(rows, validation=rows["fit"])
+        with patch.object(source, "_read_labels", side_effect=AssertionError("Labels must not be read")):
+            with self.assertRaisesRegex(ValueError, "Invalid replay development row identities"):
+                replay._development_for_replay(Path("unused.csv"), duplicated)
+
     def test_rehashed_freeze_with_shared_maturity_defect_is_rejected(self):
         n = 4000
         frame = pd.DataFrame({name: np.arange(n, dtype=float) for name in source.ULB_FEATURES})
@@ -151,7 +172,10 @@ class SourceToReplayTests(unittest.TestCase):
                 sampled = replay.replay(csv, run, anchor)
                 self.assertEqual(sampled['rows_per_model'], 256)
                 self.assertEqual(label_calls, [])
-                result = replay.replay(csv, run, anchor, full_cohort=True, verify_development_policies=True)
+                # Strict replay must select its own mature development rows;
+                # the producer convenience method is outside this trust boundary.
+                with patch.object(source.UlbCohort, "development", side_effect=AssertionError("Producer development method called")):
+                    result = replay.replay(csv, run, anchor, full_cohort=True, verify_development_policies=True)
                 self.assertEqual(result['artifacts_verified'], len(ARMS))
                 self.assertEqual(result['rows_per_model'], len(assigned['final']))
                 self.assertEqual(label_calls, [dev_ids])

@@ -1043,7 +1043,7 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                                                       'fitted_arms': len(ARMS)})
             # Only source acquisition and runtime binding are substituted. No
             # model loader, scorer, calibrator or artifact parser is mocked.
-            with patch.object(replay, 'binding', return_value=binding), patch.object(replay, 'load_ulb', return_value=cohort), patch.object(replay, '_verify_chronology', create=True), patch.object(replay, '_verify_source_retention', create=True):
+            with patch.object(replay, 'binding', return_value=binding), patch.object(replay, 'load_ulb', return_value=cohort), patch.object(replay, '_verify_chronology', create=True), patch.object(replay, '_verify_source_retention', create=True), patch.object(replay, '_development_for_replay', return_value=cohort.development()):
                 custody = replay.verify_custody(run, anchor)
                 self.assertEqual(custody['arms_hash_verified'], 31)
                 self.assertFalse(custody['model_deserialization_performed'])

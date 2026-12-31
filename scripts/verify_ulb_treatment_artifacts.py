@@ -24,6 +24,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 from xgboost import XGBClassifier
 
+from research_pipeline import ulb_benchmark
 from research_pipeline.ulb_benchmark import _read_predictors, load_ulb
 from research_pipeline.ulb_treatment_study import SOURCE_SHA256, name_for, write_json
 from scripts.run_ulb_treatments import binding
@@ -640,6 +641,7 @@ def _verify_chronology(cohort):
         target = (len(times) * percentage + 99) // 100
         ends.append(int(np.count_nonzero(times <= times[target - 1])))
     ends.append(len(times))
+    mature_rows = {}
     for role, start, end in zip(("fit", "calibration", "validation", "final"), ends, ends[1:]):
         if start >= end:
             raise ValueError(invalid)
@@ -650,10 +652,26 @@ def _verify_chronology(cohort):
             mature = assigned.iloc[np.flatnonzero(times[start:end] <= times[end - 1] - 3600)]
             if mature.empty or not cohort._mature(role).equals(mature):
                 raise ValueError(invalid)
+            mature_rows[role] = mature.copy()
     final = retained.iloc[ends[-2]:]
     if (not cohort.final_features().equals(final.loc[:, list(ULB_FEATURES)])
             or not cohort.final_time().equals(final.Time)):
         raise ValueError(invalid)
+    return mature_rows
+
+
+def _development_for_replay(source, mature_rows):
+    """Read only independently selected mature development identities."""
+    roles = ("fit", "calibration", "validation")
+    row_ids = mature_rows[roles[0]].index.append([mature_rows[role].index for role in roles[1:]])
+    if not row_ids.is_unique or len(row_ids) == 0:
+        raise ValueError("Invalid replay development row identities")
+    labels = ulb_benchmark._read_labels(source, SOURCE_SHA256, row_ids)
+    if not labels.index.equals(row_ids) or not np.isin(labels.to_numpy(), [0, 1]).all():
+        raise ValueError("Replay development labels differ from requested identities")
+    return {role: ulb_benchmark.Partition(
+        rows.loc[:, list(ULB_FEATURES)].copy(), labels.loc[rows.index].copy(), rows.Time.copy())
+        for role, rows in mature_rows.items()}
 
 
 def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_policies=False):
@@ -663,7 +681,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
         raise ValueError("Runtime packages or exact scoring sources differ from the trusted freeze")
     cohort = load_ulb(source, SOURCE_SHA256)
     _verify_source_retention(cohort, source)
-    _verify_chronology(cohort)
+    mature_rows = _verify_chronology(cohort)
     if cohort.metadata() != final["cohort"]:
         raise ValueError("Independent replay has a different cohort")
     features = cohort.final_features()
@@ -676,7 +694,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
     _verify_evaluation_rows(run, final, features, times, _feature_overlap(cohort, features))
     if full_cohort:
         seconds, keys = times.to_numpy(), features.index.to_numpy()
-    development = cohort.development() if verify_development_policies else None
+    development = _development_for_replay(source, mature_rows) if verify_development_policies else None
     if development is not None:
         _verify_development_summary(final, development)
     results = {}
