@@ -24,7 +24,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 from xgboost import XGBClassifier
 
-from research_pipeline.ulb_benchmark import load_ulb
+from research_pipeline.ulb_benchmark import _read_predictors, load_ulb
 from research_pipeline.ulb_treatment_study import SOURCE_SHA256, name_for, write_json
 from scripts.run_ulb_treatments import binding
 
@@ -609,6 +609,22 @@ def _verify_development_policies(state, receipt, arm, development):
             raise ValueError(invalid)
 
 
+def _verify_source_retention(cohort, source):
+    """Check exact label-blind duplicate exclusion against authenticated predictors."""
+    raw = _read_predictors(source, SOURCE_SHA256)
+    values = raw.loc[:, ["Time", *ULB_FEATURES]].to_numpy()
+    _, first, counts = np.unique(values, axis=0, return_index=True, return_counts=True)
+    singletons = first[counts == 1]
+    ordered = singletons[np.lexsort((singletons, values[singletons, 0]))]
+    metadata = cohort.metadata()
+    if (not raw.iloc[ordered].equals(cohort._predictors)
+            or metadata["source_rows"] != len(raw)
+            or metadata["duplicate_rows_excluded"] != len(raw) - len(ordered)
+            or metadata["duplicate_groups_excluded"] != int(np.count_nonzero(counts > 1))
+            or metadata["source_already_sorted"] != bool(np.all(values[1:, 0] >= values[:-1, 0]))):
+        raise ValueError("Frozen source retention differs")
+
+
 def _verify_chronology(cohort):
     """Independently check registered boundaries and maturity before labels are read."""
     retained = cohort._predictors
@@ -646,6 +662,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
     if binding(recorded["project_revision_at_start"]) != recorded:
         raise ValueError("Runtime packages or exact scoring sources differ from the trusted freeze")
     cohort = load_ulb(source, SOURCE_SHA256)
+    _verify_source_retention(cohort, source)
     _verify_chronology(cohort)
     if cohort.metadata() != final["cohort"]:
         raise ValueError("Independent replay has a different cohort")

@@ -44,6 +44,37 @@ class SourceToReplayTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "Frozen chronological partition differs"):
                         replay.replay(csv, run, anchor, full_cohort=True)
 
+    def test_rehashed_freeze_retaining_duplicate_predictors_is_rejected(self):
+        n = 4000
+        frame = pd.DataFrame({name: np.arange(n, dtype=float) for name in source.ULB_FEATURES})
+        frame.insert(0, "Time", np.arange(n) * 90.0)
+        frame.loc[11, list(source.PREDICTORS)] = frame.loc[10, list(source.PREDICTORS)].to_numpy()
+        frame["Class"] = np.where(np.arange(n) % 20 == 0, "1", "0")
+        frame.loc[11, "Class"] = "1"
+        frame.loc[3400:, "Class"] = "DO_NOT_READ_FINAL"
+        binding = {"project_revision_at_start": "synthetic-duplicate-defect"}
+        arm = ("logistic", "unweighted", "amount", 1702)
+        with TemporaryDirectory() as d, threadpool_limits(limits=1):
+            root = Path(d); csv = root / "synthetic.csv"; run = root / "run"; run.mkdir()
+            frame.to_csv(csv, index=False)
+            digest = sha256(csv)
+            # Both producer and replay retain every duplicate under this shared defect.
+            with patch.object(pd.DataFrame, "duplicated", lambda self, *a, **k: pd.Series(False, index=self.index)):
+                cohort = source.load_ulb(csv, digest)
+                self.assertEqual(cohort.metadata()["duplicate_rows_excluded"], 0)
+                parts = cohort.development()
+                final = cohort.final_features()
+                name = name_for(arm)
+                fit_arm(arm, binding, run / name, parts["fit"], parts["calibration"], parts["validation"], final)
+                rows = run / "evaluation-rows.npz"
+                np.savez_compressed(rows, row_id=final.index.to_numpy(), time=cohort.final_time().to_numpy(),
+                                    amount=final.Amount.to_numpy(), exact_feature_overlap=np.zeros(len(final), bool))
+                anchor = write_json(run / "freeze.json", {"binding": binding, "cohort": cohort.metadata(),
+                    "evaluation_rows_sha256": sha256(rows), "arms": {name: sha256(run / name / "checkpoint.json")}})
+                with patch.object(replay, "SOURCE_SHA256", digest), patch.object(replay, "ARMS", (arm,)), patch.object(replay, "binding", return_value=binding), patch.object(source, "_read_labels", side_effect=AssertionError("Unexpected label read")):
+                    with self.assertRaisesRegex(ValueError, "Frozen source retention differs"):
+                        replay.replay(csv, run, anchor, full_cohort=True)
+
     def test_chronological_csv_to_strict_replay(self):
         # Integer-valued invented predictors make the independent oracle exact.
         rng = np.random.default_rng(20261229)

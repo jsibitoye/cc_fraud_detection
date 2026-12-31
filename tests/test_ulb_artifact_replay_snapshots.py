@@ -60,6 +60,7 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.start_patch(replay, 'binding', return_value=self.recorded)
         self.start_patch(replay, 'load_ulb', return_value=cohort)
         self.start_patch(replay, '_verify_chronology', create=True)
+        self.start_patch(replay, '_verify_source_retention', create=True)
         self.start_patch(replay, 'matrix', side_effect=lambda sample, *_: sample.Amount.to_numpy())
         self.start_patch(replay, '_scaled_predictors', side_effect=lambda _, sample, __: sample.Amount.to_numpy())
         self.start_patch(replay, 'positive', side_effect=lambda _, values: values)
@@ -1042,7 +1043,7 @@ class SyntheticProducerRoundTripTests(unittest.TestCase):
                                                       'fitted_arms': len(ARMS)})
             # Only source acquisition and runtime binding are substituted. No
             # model loader, scorer, calibrator or artifact parser is mocked.
-            with patch.object(replay, 'binding', return_value=binding), patch.object(replay, 'load_ulb', return_value=cohort), patch.object(replay, '_verify_chronology', create=True):
+            with patch.object(replay, 'binding', return_value=binding), patch.object(replay, 'load_ulb', return_value=cohort), patch.object(replay, '_verify_chronology', create=True), patch.object(replay, '_verify_source_retention', create=True):
                 custody = replay.verify_custody(run, anchor)
                 self.assertEqual(custody['arms_hash_verified'], 31)
                 self.assertFalse(custody['model_deserialization_performed'])
