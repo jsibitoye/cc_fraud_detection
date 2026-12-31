@@ -626,7 +626,7 @@ def _verify_source_retention(cohort, source):
         raise ValueError("Frozen source retention differs")
 
 
-def _verify_chronology(cohort):
+def _verify_chronology(cohort, frozen_metadata=None):
     """Independently check registered boundaries and maturity before labels are read."""
     retained = cohort._predictors
     times = retained.Time.to_numpy()
@@ -642,17 +642,45 @@ def _verify_chronology(cohort):
         ends.append(int(np.count_nonzero(times <= times[target - 1])))
     ends.append(len(times))
     mature_rows = {}
+    partition_metadata = {}
     for role, start, end in zip(("fit", "calibration", "validation", "final"), ends, ends[1:]):
         if start >= end:
             raise ValueError(invalid)
         assigned = retained.iloc[start:end]
         if not cohort._rows(role).equals(assigned):
             raise ValueError(invalid)
+        eligible = assigned
         if role != "final":
             mature = assigned.iloc[np.flatnonzero(times[start:end] <= times[end - 1] - 3600)]
             if mature.empty or not cohort._mature(role).equals(mature):
                 raise ValueError(invalid)
             mature_rows[role] = mature.copy()
+            eligible = mature
+        # Derive the receipt independently from the registered row membership.
+        # The original metadata method and its saved output may share a defect.
+        record = {
+            "assigned_rows": len(assigned),
+            "eligible_rows": len(eligible),
+            "first_elapsed_second": float(times[start]),
+            "last_elapsed_second": float(times[end - 1]),
+            "eligible_row_id_sha256": hashlib.sha256(
+                np.asarray(eligible.index, dtype="<i8").tobytes()).hexdigest(),
+        }
+        if role != "final":
+            record["maturity_cutoff_elapsed_second"] = record["last_elapsed_second"]
+            record["delay_excluded_rows"] = len(assigned) - len(eligible)
+        partition_metadata[role] = record
+    metadata_records = [cohort.metadata()]
+    if frozen_metadata is not None:
+        metadata_records.append(frozen_metadata)
+    expected_partitions = json.dumps(partition_metadata, sort_keys=True, allow_nan=False)
+    for metadata in metadata_records:
+        if (not isinstance(metadata, dict)
+                or type(metadata.get("label_delay_seconds")) is not int
+                or metadata["label_delay_seconds"] != 3600
+                or json.dumps(metadata.get("partitions"), sort_keys=True, allow_nan=False)
+                != expected_partitions):
+            raise ValueError("Frozen chronological metadata differs")
     final = retained.iloc[ends[-2]:]
     if (not cohort.final_features().equals(final.loc[:, list(ULB_FEATURES)])
             or not cohort.final_time().equals(final.Time)):
@@ -681,7 +709,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
         raise ValueError("Runtime packages or exact scoring sources differ from the trusted freeze")
     cohort = load_ulb(source, SOURCE_SHA256)
     _verify_source_retention(cohort, source)
-    mature_rows = _verify_chronology(cohort)
+    mature_rows = _verify_chronology(cohort, final["cohort"])
     if cohort.metadata() != final["cohort"]:
         raise ValueError("Independent replay has a different cohort")
     features = cohort.final_features()

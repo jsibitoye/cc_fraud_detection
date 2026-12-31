@@ -279,6 +279,44 @@ class SourceToReplayTests(unittest.TestCase):
                                               verify_development_policies=True)
                         finally:
                             freeze.write_bytes(original)
+                # A shared metadata defect can authenticate a false partition
+                # receipt without changing a single trained score.
+                original_metadata = source.UlbCohort.metadata
+                for field in ("eligible_row_id_sha256", "eligible_rows", "label_delay_seconds"):
+                    with self.subTest(partition_metadata=field):
+                        def corrupted_metadata(instance):
+                            document = original_metadata(instance)
+                            if field == "label_delay_seconds":
+                                document[field] = 0
+                            elif field == "eligible_rows":
+                                document["partitions"]["fit"][field] += 1
+                            else:
+                                document["partitions"]["fit"][field] = "0" * 64
+                            return document
+                        altered = json.loads(original)
+                        with patch.object(source.UlbCohort, "metadata", corrupted_metadata):
+                            altered["cohort"] = cohort.metadata()
+                            freeze.write_text(json.dumps(altered))
+                            try:
+                                with self.assertRaisesRegex(ValueError, "Frozen chronological metadata differs"):
+                                    replay.replay(csv, run, sha256(freeze), full_cohort=True)
+                                with self.assertRaisesRegex(ValueError, "Frozen chronological metadata differs"), \
+                                        patch.object(source, "_read_labels", side_effect=AssertionError("Unexpected labels")), \
+                                        patch.object(replay.joblib, "load", side_effect=AssertionError("Unexpected model load")):
+                                    replay.replay(csv, run, sha256(freeze), full_cohort=True,
+                                                  verify_development_policies=True)
+                            finally:
+                                freeze.write_bytes(original)
+                # Numeric equality must not make a noncanonical frozen receipt
+                # indistinguishable from the registered integer label delay.
+                altered = json.loads(original)
+                altered["cohort"]["label_delay_seconds"] = 3600.0
+                freeze.write_text(json.dumps(altered))
+                try:
+                    with self.assertRaisesRegex(ValueError, "Frozen chronological metadata differs"):
+                        replay.replay(csv, run, sha256(freeze), full_cohort=True)
+                finally:
+                    freeze.write_bytes(original)
                 self.assertEqual(label_calls, [dev_ids] * 8)
                 with csv.open('ab') as out:
                     out.write(b'\n')
