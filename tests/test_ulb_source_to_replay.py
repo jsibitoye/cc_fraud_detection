@@ -22,11 +22,23 @@ class SourceToReplayTests(unittest.TestCase):
                 for i, role in enumerate(roles)}
         ids = pd.Index([0, 1, 2], name=source.ROW_ID)
         valid = pd.Series([0, 1, 0], index=ids, dtype=np.int8)
-        with patch.object(source, "_read_labels", return_value=valid) as reader:
-            parts = replay._development_for_replay(Path("unused.csv"), rows)
-            reader.assert_called_once()
-            self.assertTrue(reader.call_args.args[2].equals(ids))
-            self.assertEqual([int(parts[role].labels.iloc[0]) for role in roles], [0, 1, 0])
+        with TemporaryDirectory() as d:
+            csv = Path(d) / "labels.csv"
+            frame = pd.DataFrame({name: [0.0] * 4 for name in source.PREDICTORS})
+            frame["Class"] = ["0", "1", "0", "DO_NOT_READ_FINAL"]
+            frame.to_csv(csv, index=False)
+            with patch.object(replay, "SOURCE_SHA256", sha256(csv)), \
+                    patch.object(source, "_read_labels", return_value=valid) as reader:
+                parts = replay._development_for_replay(csv, rows)
+                reader.assert_called_once()
+                self.assertTrue(reader.call_args.args[2].equals(ids))
+                self.assertEqual([int(parts[role].labels.iloc[0]) for role in roles], [0, 1, 0])
+            # Preserve valid IDs, binary values and class support while swapping labels.
+            wrong = pd.Series([1, 0, 0], index=ids, dtype=np.int8)
+            with patch.object(replay, "SOURCE_SHA256", sha256(csv)), \
+                    patch.object(source, "_read_labels", return_value=wrong):
+                with self.assertRaisesRegex(ValueError, "Replay development labels differ"):
+                    replay._development_for_replay(csv, rows)
         for bad in (valid.iloc[::-1], valid.iloc[:-1], valid.replace(1, 2)):
             with self.subTest(labels=bad.tolist()), patch.object(source, "_read_labels", return_value=bad):
                 with self.assertRaisesRegex(ValueError, "Replay development labels differ"):

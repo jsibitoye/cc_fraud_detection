@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import io
 import json
@@ -710,6 +711,32 @@ def _development_for_replay(source, mature_rows):
     labels = ulb_benchmark._read_labels(source, SOURCE_SHA256, row_ids)
     if not labels.index.equals(row_ids) or not np.isin(labels.to_numpy(), [0, 1]).all():
         raise ValueError("Replay development labels differ from requested identities")
+    # Independently bind the binary values to their physical source identities.
+    # The registered ULB numeric CSV has one transaction per physical line.
+    # Read the authenticated snapshot, but decode/parse only selected records;
+    # no withheld label is materialized even when the source is shuffled.
+    wanted = set(row_ids.tolist())
+    observed = {}
+    invalid = "Replay development labels differ from requested identities"
+    with ulb_benchmark._verified_source(source, SOURCE_SHA256) as stream:
+        try:
+            header = next(csv.reader([stream.readline().decode("utf-8-sig")], strict=True))
+            if header != ["Time", *ULB_FEATURES, "Class"]:
+                raise ValueError(invalid)
+            for index, line in enumerate(stream):
+                if index not in wanted:
+                    continue
+                record = next(csv.reader([line.decode("utf-8")], strict=True))
+                if len(record) != len(header) or record[-1] not in ("0", "1"):
+                    raise ValueError(invalid)
+                observed[index] = int(record[-1])
+                if len(observed) == len(wanted):
+                    break
+        except (csv.Error, UnicodeError, StopIteration) as exc:
+            raise ValueError(invalid) from exc
+    if (set(observed) != wanted
+            or not np.array_equal(labels.to_numpy(), [observed[index] for index in row_ids])):
+        raise ValueError(invalid)
     return {role: ulb_benchmark.Partition(
         rows.loc[:, list(ULB_FEATURES)].copy(), labels.loc[rows.index].copy(), rows.Time.copy())
         for role, rows in mature_rows.items()}
