@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'scripts/verify_ulb_treatment_artifacts.py'
+      - 'scripts/summarize_ulb_treatment_study.py'
+      - 'tests/test_ulb_summary_privacy.py'
       - 'scripts/run_ulb_treatments.py'
       - 'scripts/run_synthetic_timing_pilot.py'
       - 'scripts/output_guard.py'
@@ -19,6 +21,8 @@ on:
       - main
     paths:
       - 'scripts/verify_ulb_treatment_artifacts.py'
+      - 'scripts/summarize_ulb_treatment_study.py'
+      - 'tests/test_ulb_summary_privacy.py'
       - 'scripts/run_ulb_treatments.py'
       - 'scripts/run_synthetic_timing_pilot.py'
       - 'scripts/output_guard.py'
@@ -72,3 +76,5 @@ jobs:
           python -B -m unittest discover -s tests -p 'test_ulb_artifact_replay_snapshots.py' -v
           python -B -m unittest discover -s tests -p 'test_ulb_source_to_replay.py' -v
           python -B -m unittest discover -s tests -p 'test_ulb_treatment_study.py' -v
+      - name: Verify aggregate report disclosure boundary
+        run: python -B -m unittest discover -s tests -p 'test_ulb_summary_privacy.py' -v
