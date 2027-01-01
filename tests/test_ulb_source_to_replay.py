@@ -1,5 +1,7 @@
 """Synthetic CSV-to-freeze-to-replay qualification; no historical inputs."""
 import hashlib
+import io
+from contextlib import contextmanager
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -47,6 +49,42 @@ class SourceToReplayTests(unittest.TestCase):
         with patch.object(source, "_read_labels", side_effect=AssertionError("Labels must not be read")):
             with self.assertRaisesRegex(ValueError, "Invalid replay development row identities"):
                 replay._development_for_replay(Path("unused.csv"), duplicated)
+
+    def test_replay_rejects_shared_snapshot_digest_defect(self):
+        n = 4000
+        frame = pd.DataFrame({name: np.arange(n, dtype=float) for name in source.ULB_FEATURES})
+        frame.insert(0, "Time", np.arange(n) * 90.0)
+        frame["Class"] = np.where(np.arange(n) % 20 == 0, "1", "0")
+        frame.loc[3400:, "Class"] = "DO_NOT_READ_FINAL"
+        with TemporaryDirectory() as d:
+            path = Path(d) / "source.csv"
+            frame.to_csv(path, index=False)
+            digest = sha256(path)
+            original = path.read_bytes()
+            cohort = source.load_ulb(path, digest)
+            with patch.object(replay, "SOURCE_SHA256", digest):
+                mature = replay._verify_chronology(cohort, cohort.metadata())
+                replay._verify_source_retention(cohort, path, cohort.metadata())
+                replay._development_for_replay(path, mature)
+                # Model a shared snapshot helper returning altered bytes while
+                # still asserting the original digest. Change only an unread
+                # final label so predictor and mature-label values agree.
+                substituted = original.replace(b"DO_NOT_READ_FINAL", b"OTHER_WITHHELD_VALUE", 1)
+                self.assertNotEqual(hashlib.sha256(substituted).hexdigest(), digest)
+
+                @contextmanager
+                def faulty_snapshot(*args):
+                    with io.BytesIO(substituted) as stream:
+                        yield stream
+
+                with patch.object(source, "_verified_source", faulty_snapshot):
+                    with self.subTest(phase="predictors"), \
+                            patch.object(source, "_read_labels", side_effect=AssertionError("Unexpected label read")):
+                        with self.assertRaisesRegex(ValueError, "source bytes differ from trusted SHA-256"):
+                            replay._verify_source_retention(cohort, path, cohort.metadata())
+                    with self.subTest(phase="development"):
+                        with self.assertRaisesRegex(ValueError, "source bytes differ from trusted SHA-256"):
+                            replay._development_for_replay(path, mature)
 
     def test_replay_rejects_shared_predictor_value_defect(self):
         n = 4100

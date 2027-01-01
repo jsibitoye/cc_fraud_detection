@@ -622,6 +622,7 @@ def _verify_predictor_values(raw, source):
         raise ValueError(invalid)
     offset = 0
     batch = []
+    source_digest = hashlib.sha256()
 
     def compare_batch():
         nonlocal offset
@@ -636,10 +637,13 @@ def _verify_predictor_values(raw, source):
     # parsing the numeric prefix. No final outcome is interpreted by this pass.
     with ulb_benchmark._verified_source(source, SOURCE_SHA256) as stream:
         try:
-            header = next(csv.reader([stream.readline().decode("utf-8-sig")], strict=True))
+            header_bytes = stream.readline()
+            source_digest.update(header_bytes)
+            header = next(csv.reader([header_bytes.decode("utf-8-sig")], strict=True))
             if header != [*columns, "Class"]:
                 raise ValueError(invalid)
             for line in stream:
+                source_digest.update(line)
                 prefix, separator, _ = line.rpartition(b",")
                 if not separator:
                     raise ValueError(invalid)
@@ -653,6 +657,8 @@ def _verify_predictor_values(raw, source):
                 compare_batch()
         except (csv.Error, UnicodeError, StopIteration, ValueError, OverflowError) as exc:
             raise ValueError(invalid) from exc
+    if source_digest.hexdigest() != SOURCE_SHA256.lower():
+        raise ValueError("Replay source bytes differ from trusted SHA-256")
     if offset != len(values) or not np.isfinite(values).all():
         raise ValueError(invalid)
 
@@ -765,22 +771,28 @@ def _development_for_replay(source, mature_rows):
     wanted = set(row_ids.tolist())
     observed = {}
     invalid = "Replay development labels differ from requested identities"
+    source_digest = hashlib.sha256()
     with ulb_benchmark._verified_source(source, SOURCE_SHA256) as stream:
         try:
-            header = next(csv.reader([stream.readline().decode("utf-8-sig")], strict=True))
+            header_bytes = stream.readline()
+            source_digest.update(header_bytes)
+            header = next(csv.reader([header_bytes.decode("utf-8-sig")], strict=True))
             if header != ["Time", *ULB_FEATURES, "Class"]:
                 raise ValueError(invalid)
             for index, line in enumerate(stream):
+                # Hash every byte, including the unselected suffix, without
+                # decoding or interpreting any withheld outcome.
+                source_digest.update(line)
                 if index not in wanted:
                     continue
                 record = next(csv.reader([line.decode("utf-8")], strict=True))
                 if len(record) != len(header) or record[-1] not in ("0", "1"):
                     raise ValueError(invalid)
                 observed[index] = int(record[-1])
-                if len(observed) == len(wanted):
-                    break
         except (csv.Error, UnicodeError, StopIteration) as exc:
             raise ValueError(invalid) from exc
+    if source_digest.hexdigest() != SOURCE_SHA256.lower():
+        raise ValueError("Replay source bytes differ from trusted SHA-256")
     if (set(observed) != wanted
             or not np.array_equal(labels.to_numpy(), [observed[index] for index in row_ids])):
         raise ValueError(invalid)
