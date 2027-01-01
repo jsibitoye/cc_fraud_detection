@@ -610,20 +610,33 @@ def _verify_development_policies(state, receipt, arm, development):
             raise ValueError(invalid)
 
 
-def _verify_source_retention(cohort, source):
+def _verify_source_retention(cohort, source, frozen_metadata=None):
     """Check exact label-blind duplicate exclusion against authenticated predictors."""
     raw = _read_predictors(source, SOURCE_SHA256)
     values = raw.loc[:, ["Time", *ULB_FEATURES]].to_numpy()
     _, first, counts = np.unique(values, axis=0, return_index=True, return_counts=True)
     singletons = first[counts == 1]
     ordered = singletons[np.lexsort((singletons, values[singletons, 0]))]
-    metadata = cohort.metadata()
-    if (not raw.iloc[ordered].equals(cohort._predictors)
-            or metadata["source_rows"] != len(raw)
-            or metadata["duplicate_rows_excluded"] != len(raw) - len(ordered)
-            or metadata["duplicate_groups_excluded"] != int(np.count_nonzero(counts > 1))
-            or metadata["source_already_sorted"] != bool(np.all(values[1:, 0] >= values[:-1, 0]))):
+    if not raw.iloc[ordered].equals(cohort._predictors):
         raise ValueError("Frozen source retention differs")
+    expected = {
+        "source_sha256": SOURCE_SHA256.lower(),
+        "row_id_convention": "Zero-based CSV data row before chronological sorting",
+        "source_rows": len(raw),
+        "duplicate_rows_excluded": len(raw) - len(ordered),
+        "duplicate_groups_excluded": int(np.count_nonzero(counts > 1)),
+        "source_already_sorted": bool(np.all(values[1:, 0] >= values[:-1, 0])),
+    }
+    # A shared producer metadata defect must not certify its own provenance.
+    # Exact types distinguish JSON booleans and integers from equal floats.
+    records = [cohort.metadata()]
+    if frozen_metadata is not None:
+        records.append(frozen_metadata)
+    for metadata in records:
+        if (not isinstance(metadata, dict)
+                or any(type(metadata.get(key)) is not type(value) or metadata[key] != value
+                       for key, value in expected.items())):
+            raise ValueError("Frozen source metadata differs")
 
 
 def _verify_chronology(cohort, frozen_metadata=None):
@@ -708,7 +721,7 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
     if binding(recorded["project_revision_at_start"]) != recorded:
         raise ValueError("Runtime packages or exact scoring sources differ from the trusted freeze")
     cohort = load_ulb(source, SOURCE_SHA256)
-    _verify_source_retention(cohort, source)
+    _verify_source_retention(cohort, source, final["cohort"])
     mature_rows = _verify_chronology(cohort, final["cohort"])
     if cohort.metadata() != final["cohort"]:
         raise ValueError("Independent replay has a different cohort")

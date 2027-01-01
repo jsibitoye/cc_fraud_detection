@@ -317,6 +317,32 @@ class SourceToReplayTests(unittest.TestCase):
                         replay.replay(csv, run, sha256(freeze), full_cohort=True)
                 finally:
                     freeze.write_bytes(original)
+                # Source digest and row identity convention are scientific
+                # provenance, not arbitrary metadata supplied by the producer.
+                for field, value in (("source_sha256", "0" * 64),
+                                     ("row_id_convention", "One-based source row"),
+                                     ("source_rows", float(n)),
+                                     ("duplicate_rows_excluded", 2.0),
+                                     ("source_already_sorted", 0)):
+                    with self.subTest(source_metadata=field):
+                        def corrupted_source_metadata(instance):
+                            document = original_metadata(instance)
+                            document[field] = value
+                            return document
+                        altered = json.loads(original)
+                        with patch.object(source.UlbCohort, "metadata", corrupted_source_metadata):
+                            altered["cohort"] = cohort.metadata()
+                            freeze.write_text(json.dumps(altered))
+                            try:
+                                with self.assertRaisesRegex(ValueError, "Frozen source metadata differs"):
+                                    replay.replay(csv, run, sha256(freeze), full_cohort=True)
+                                with self.assertRaisesRegex(ValueError, "Frozen source metadata differs"), \
+                                        patch.object(source, "_read_labels", side_effect=AssertionError("Unexpected labels")), \
+                                        patch.object(replay.joblib, "load", side_effect=AssertionError("Unexpected model load")):
+                                    replay.replay(csv, run, sha256(freeze), full_cohort=True,
+                                                  verify_development_policies=True)
+                            finally:
+                                freeze.write_bytes(original)
                 self.assertEqual(label_calls, [dev_ids] * 8)
                 with csv.open('ab') as out:
                     out.write(b'\n')
