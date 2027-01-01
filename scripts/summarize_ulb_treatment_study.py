@@ -29,6 +29,17 @@ def compact_curve(curve):
     return {key: [curve[key][row] for row in keep] for key in ("recall", "precision")}
 
 
+def public_calibration_bins(rows):
+    """Keep bin counts and boundaries; suppress singleton score and outcome values."""
+    result = []
+    for row in rows:
+        if type(row["n"]) is not int or row["n"] < 1:
+            raise ValueError("Invalid populated calibration bin count")
+        result.append(dict(row, average_prediction=None, event_rate=None)
+                      if row["n"] == 1 else dict(row))
+    return result
+
+
 def summarize(document):
     selected = document["populations"]["all"]
     sensitivity = document["populations"]["exclude_exact_model_input_overlap"]
@@ -38,7 +49,7 @@ def summarize(document):
         family, treatment, feature_set, seed = name.rsplit("-", maxsplit=3)
         models.append({"name": name, "family": family, "treatment": treatment, "feature_set": feature_set, "seed": int(seed),
                        "average_precision": metrics["average_precision"], "roc_auc": metrics["roc_auc"],
-                       "brier_score": metrics["brier_score"], "calibration_bins": metrics["calibration_bins"],
+                       "brier_score": metrics["brier_score"], "calibration_bins": public_calibration_bins(metrics["calibration_bins"]),
                        "precision_recall": compact_curve(metrics["precision_recall"]),
                        "fixed_threshold": metrics["policies"]["common_calibrated_0_50"],
                        "validation_threshold": metrics["policies"]["validation_f1"],
@@ -68,7 +79,7 @@ def plots(summary, path):
         metrics = models[name]
         curve = metrics["precision_recall"]
         axes[0].plot(curve["recall"], curve["precision"], color=color, linestyle=style, linewidth=1.8, label=label)
-        populated = metrics["calibration_bins"]
+        populated = public_calibration_bins(metrics["calibration_bins"])
         axes[1].plot([row["average_prediction"] for row in populated], [row["event_rate"] for row in populated],
                      color=color, linestyle=style, marker="o", markersize=4, linewidth=1.4)
     axes[0].axhline(summary["fraud"] / summary["rows"], color="#555555", linewidth=0.8, linestyle="dotted")
@@ -76,7 +87,7 @@ def plots(summary, path):
     axes[0].legend(frameon=False, fontsize=8, loc="lower left")
     axes[1].plot([0, 1], [0, 1], color="#555555", linewidth=0.8, linestyle="dotted")
     axes[1].set(xlabel="Mean calibrated probability in bin", ylabel="Observed fraud fraction",
-                title="Reliability in populated bins", xlim=(0, 1.01), ylim=(0, 1.01))
+                title="Reliability (singleton bins suppressed)", xlim=(0, 1.01), ylim=(0, 1.01))
     for axis in axes:
         axis.spines[["top", "right"]].set_visible(False)
         axis.grid(alpha=0.2)
