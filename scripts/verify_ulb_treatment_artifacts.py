@@ -289,6 +289,23 @@ def _review_budget_mismatches(original, recomputed, seconds, keys):
     return {policy: len(before[policy] ^ after[policy]) for policy in before}
 
 
+def _same_metric_order(original, recomputed):
+    """Require the same ordered row groups, including exact score ties."""
+    # AP, ROC-AUC and PR membership depend on the weak ordering of all
+    # scores, not only review-budget cuts. Stable sorting canonicalizes ties
+    # by original row position; adjacent equalities bind the tie groups.
+    before = np.argsort(original, kind="stable")
+    after = np.argsort(recomputed, kind="stable")
+    return (np.array_equal(before, after)
+            and np.array_equal(original[before][1:] == original[before][:-1],
+                               recomputed[after][1:] == recomputed[after][:-1]))
+
+
+def _calibration_bins(scores):
+    """The registered ten equal-width bins, with probability 1 in bin 9."""
+    return np.minimum((10 * scores).astype(int), 9)
+
+
 def _feature_overlap(cohort, features):
     """Recompute exact mature-development membership without reading any labels."""
     # The frozen runtime binding pins UlbCohort's maturity/split implementation.
@@ -882,6 +899,8 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
                 if policy != "common_raw_0_50" and threshold is not None and np.any(
                         (derived >= threshold) != (frozen_probabilities >= threshold)):
                     raise ValueError(f"Frozen calibration decision mismatch for {name}: {policy}")
+            if not np.array_equal(_calibration_bins(derived), _calibration_bins(frozen_probabilities)):
+                raise ValueError(f"Frozen calibration bin membership mismatch for {name}")
             old_raw, old_probabilities = frozen_raw[positions], frozen_probabilities[positions]
             state = joblib.load(io.BytesIO(payload))
             _validate_thresholds(state.get("thresholds"))
@@ -908,6 +927,8 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
                 threshold_mismatches[policy] = int(np.count_nonzero((scores >= threshold) != (original >= threshold)))
             if any(threshold_mismatches.values()):
                 raise ValueError(f"Threshold decision mismatch for {name}: {threshold_mismatches}")
+            if not np.array_equal(_calibration_bins(probability), _calibration_bins(old_probabilities)):
+                raise ValueError(f"Calibration bin membership mismatch for {name}")
             results[name] = {"maximum_absolute_raw_score_difference": float(np.max(np.abs(raw - old_raw))),
                              "maximum_absolute_calibrated_score_difference": float(np.max(np.abs(probability - old_probabilities))),
                              "threshold_decision_mismatches": threshold_mismatches}
@@ -925,12 +946,18 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
                 if any(sensitivity.values()):
                     raise ValueError(f"Overlap-excluded review budget membership mismatch for {name}: {sensitivity}")
                 results[name]["overlap_excluded_review_budget_membership_mismatches"] = sensitivity
+                if not _same_metric_order(old_raw, raw):
+                    raise ValueError(f"Raw metric ordering mismatch for {name}")
+                results[name]["raw_metric_order_and_ties_match"] = True
     for checkpoint, identity in directories.items():
         _check_directory_identity(checkpoint, identity)
     _check_directory_identity(run, root_identity)
     return {"freeze_sha256": freeze_digest, "purpose": "trusted fresh-runtime artifact verification",
             "rows_per_model": len(sample), "cohort_rows": len(features),
             "calibration_rows_checked_per_model": len(features),
+            "frozen_calibration_bin_membership_checked_per_model": len(features),
+            "replayed_calibration_bin_membership_checked_per_model": len(sample),
+            "full_raw_metric_order_and_ties_checked": full_cohort,
             "evaluation_row_metadata_verified": len(features),
             "feature_overlap_membership_recomputed": True,
             "overlap_excluded_rows": int(np.count_nonzero(~overlap)),

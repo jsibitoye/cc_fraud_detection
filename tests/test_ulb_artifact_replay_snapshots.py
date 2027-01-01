@@ -776,6 +776,37 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
         self.assertFalse(any(result['outcomes'][self.name][
             'overlap_excluded_review_budget_membership_mismatches'].values()))
 
+    def test_full_cohort_rejects_changed_metric_order_and_ties_outside_budgets(self):
+        # A low-ranked pair is outside every retrospective and hourly quota.
+        # Even a within-tolerance swap or split can change AP/ROC-AUC and PR
+        # tie groups for some labels, without changing any policy decision.
+        for original_pair, changed_pair in (((.03, .03 + 4e-13), (.03 + 4e-13, .03)),
+                                            ((.03, .03), (.03, .03 + 4e-13)),
+                                            ((.03, .03 + 4e-13), (.03, .03))):
+            with self.subTest(original_pair=original_pair, changed_pair=changed_pair):
+                values = self.values.copy()
+                values[:2] = original_pair
+                changed = values.copy()
+                changed[:2] = changed_pair
+                self.reseal_scores(values, values)
+                self.assertFalse(any(replay._review_budget_mismatches(
+                    values, changed, np.arange(len(values)), np.arange(len(values))).values()))
+                with patch.object(replay, 'positive', return_value=changed):
+                    with self.assertRaisesRegex(ValueError, 'Raw metric ordering mismatch'):
+                        replay.replay(None, self.run, self.anchor, full_cohort=True)
+
+    def test_full_cohort_rejects_changed_calibration_bin_outside_thresholds(self):
+        values = self.values.copy()
+        values[30] = .1
+        changed = values.copy()
+        changed[30] -= 5e-13
+        self.reseal_scores(values, values)
+        # All raw scores, review quotas and operating decisions are unchanged.
+        with patch.object(replay, 'positive', return_value=values), \
+                patch.object(replay, 'calibrated', side_effect=[values, changed]):
+            with self.assertRaisesRegex(ValueError, 'Calibration bin membership mismatch'):
+                replay.replay(None, self.run, self.anchor, full_cohort=True)
+
     def test_full_cohort_accepts_score_change_without_membership_change(self):
         with patch.object(replay, 'positive', side_effect=lambda _, values: np.clip(values + 1e-14, 0, 1)):
             result = replay.replay(None, self.run, self.anchor, full_cohort=True)
