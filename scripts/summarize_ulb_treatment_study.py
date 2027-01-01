@@ -30,13 +30,24 @@ def compact_curve(curve):
 
 
 def public_calibration_bins(rows):
-    """Keep bin counts and boundaries; suppress singleton score and outcome values."""
+    """Project only the public bin schema; suppress singleton score/outcome values."""
+    def probability(value):
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            raise ValueError("Invalid public calibration probability")
+        return value
+
     result = []
     for row in rows:
         if type(row["n"]) is not int or row["n"] < 1:
             raise ValueError("Invalid populated calibration bin count")
-        result.append(dict(row, average_prediction=None, event_rate=None)
-                      if row["n"] == 1 else dict(row))
+        lower, upper = probability(row["lower"]), probability(row["upper"])
+        if lower >= upper:
+            raise ValueError("Invalid public calibration bin boundaries")
+        singleton = row["n"] == 1
+        # Never forward extension fields from the private result document.
+        result.append({"lower": lower, "upper": upper, "n": row["n"],
+                       "average_prediction": None if singleton else probability(row["average_prediction"]),
+                       "event_rate": None if singleton else probability(row["event_rate"])})
     return result
 
 

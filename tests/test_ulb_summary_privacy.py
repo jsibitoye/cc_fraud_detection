@@ -45,6 +45,32 @@ class SummaryPrivacyTests(unittest.TestCase):
             self.assertEqual(rows[1], dict(original[1], average_prediction=None, event_rate=None))
         self.assertNotIn('0.17319', json.dumps(public))
 
+    def test_calibration_projection_excludes_private_extension_fields(self):
+        private = fixture()
+        for arm in private['populations']['all']['arms'].values():
+            for row in arm['calibration_bins']:
+                row['private_extension'] = {'transaction_id': 'synthetic-private-marker'}
+        before = copy.deepcopy(private)
+        public = report.summarize(private)
+        self.assertEqual(private, before)
+        for model in public['models']:
+            for row in model['calibration_bins']:
+                self.assertEqual(set(row), {'lower', 'upper', 'n', 'average_prediction', 'event_rate'})
+        self.assertNotIn('synthetic-private-marker', json.dumps(public))
+
+    def test_calibration_rejects_nonnumeric_public_values(self):
+        for index, field, value in ((0, 'lower', 'synthetic-private-marker'),
+                                     (0, 'average_prediction', {'record': 'private'}),
+                                     (2, 'event_rate', True),
+                                     (2, 'event_rate', float('nan')),
+                                     (1, 'upper', -1)):
+            with self.subTest(index=index, field=field, value=value):
+                private = fixture()
+                for arm in private['populations']['all']['arms'].values():
+                    arm['calibration_bins'][index][field] = value
+                with self.assertRaises(ValueError):
+                    report.summarize(private)
+
     def test_plot_does_not_receive_singleton_values_even_with_private_input(self):
         # Call the plotting helper directly with a deliberately unsanitized summary.
         summary = report.summarize(fixture())
