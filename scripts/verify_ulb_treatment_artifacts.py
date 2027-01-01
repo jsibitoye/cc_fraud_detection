@@ -818,7 +818,8 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
                  else np.linspace(0, len(features) - 1, min(256, len(features)), dtype=np.int64))
     sample = features.iloc[positions]
     times = cohort.final_time()
-    _verify_evaluation_rows(run, final, features, times, _feature_overlap(cohort, features))
+    overlap = _feature_overlap(cohort, features)
+    _verify_evaluation_rows(run, final, features, times, overlap)
     if full_cohort:
         seconds, keys = times.to_numpy(), features.index.to_numpy()
     development = _development_for_replay(source, mature_rows) if verify_development_policies else None
@@ -915,6 +916,15 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
                 if any(mismatches.values()):
                     raise ValueError(f"Review budget membership mismatch for {name}: {mismatches}")
                 results[name]["review_budget_membership_mismatches"] = mismatches
+                # The registered sensitivity re-ranks the overlap-excluded
+                # population, with quotas recalculated from that population.
+                # Global selection parity alone cannot certify these cuts.
+                keep = ~overlap
+                sensitivity = _review_budget_mismatches(
+                    old_raw[keep], raw[keep], seconds[keep], keys[keep])
+                if any(sensitivity.values()):
+                    raise ValueError(f"Overlap-excluded review budget membership mismatch for {name}: {sensitivity}")
+                results[name]["overlap_excluded_review_budget_membership_mismatches"] = sensitivity
     for checkpoint, identity in directories.items():
         _check_directory_identity(checkpoint, identity)
     _check_directory_identity(run, root_identity)
@@ -923,6 +933,8 @@ def replay(source, run, freeze_digest, *, full_cohort=False, verify_development_
             "calibration_rows_checked_per_model": len(features),
             "evaluation_row_metadata_verified": len(features),
             "feature_overlap_membership_recomputed": True,
+            "overlap_excluded_rows": int(np.count_nonzero(~overlap)),
+            "overlap_excluded_review_budgets_checked": full_cohort,
             "fit_preprocessing_recomputed": True,
             "estimator_configuration_checked": True,
             "verification_scope": "full_cohort" if full_cohort else "fixed_sample",

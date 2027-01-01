@@ -753,6 +753,29 @@ class ArtifactReplaySnapshotTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Review budget membership mismatch'):
                 replay.replay(None, self.run, self.anchor, full_cohort=True)
 
+    def test_full_cohort_checks_overlap_excluded_review_budget(self):
+        # All global quotas select the higher-scoring overlapping rows. The
+        # registered overlap-excluded population must get its own ranking.
+        values = np.r_[np.full(225, .75), np.full(75, .25)]
+        overlap = np.arange(len(values)) < 225
+        self.reseal_scores(values, values)
+        self.reseal_rows(row_id=np.arange(len(values)), time=np.arange(len(values)),
+                         amount=self.values, exact_feature_overlap=overlap)
+        changed = values.copy()
+        changed[-1] += 5e-13
+        with patch.object(replay, '_feature_overlap', return_value=overlap), \
+                patch.object(replay, 'positive', return_value=changed):
+            self.assertFalse(any(replay._review_budget_mismatches(
+                values, changed, np.arange(len(values)), np.arange(len(values))).values()))
+            with self.assertRaisesRegex(ValueError, 'Overlap-excluded review budget membership mismatch'):
+                replay.replay(None, self.run, self.anchor, full_cohort=True)
+        with patch.object(replay, '_feature_overlap', return_value=overlap), \
+                patch.object(replay, 'positive', return_value=values):
+            result = replay.replay(None, self.run, self.anchor, full_cohort=True)
+        self.assertEqual(result['overlap_excluded_rows'], 75)
+        self.assertFalse(any(result['outcomes'][self.name][
+            'overlap_excluded_review_budget_membership_mismatches'].values()))
+
     def test_full_cohort_accepts_score_change_without_membership_change(self):
         with patch.object(replay, 'positive', side_effect=lambda _, values: np.clip(values + 1e-14, 0, 1)):
             result = replay.replay(None, self.run, self.anchor, full_cohort=True)
