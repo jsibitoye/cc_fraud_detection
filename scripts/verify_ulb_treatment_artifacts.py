@@ -611,9 +611,56 @@ def _verify_development_policies(state, receipt, arm, development):
             raise ValueError(invalid)
 
 
+def _verify_predictor_values(raw, source):
+    """Independently check the registered numeric CSV, without decoding Class."""
+    columns = ["Time", *ULB_FEATURES]
+    invalid = "Frozen source predictor values differ"
+    values = raw.to_numpy()
+    if (list(raw.columns) != columns or values.dtype != np.dtype(np.float64)
+            or raw.index.to_numpy().dtype.kind not in "iu"
+            or not np.array_equal(raw.index.to_numpy(), np.arange(len(raw)))):
+        raise ValueError(invalid)
+    offset = 0
+    batch = []
+
+    def compare_batch():
+        nonlocal offset
+        end = offset + len(batch)
+        if end > len(values) or not np.array_equal(values[offset:end], np.asarray(batch, dtype=np.float64)):
+            raise ValueError(invalid)
+        offset = end
+        batch.clear()
+
+    # The registered numeric source uses one transaction per physical line.
+    # Read authenticated bytes but remove the final field before decoding or
+    # parsing the numeric prefix. No final outcome is interpreted by this pass.
+    with ulb_benchmark._verified_source(source, SOURCE_SHA256) as stream:
+        try:
+            header = next(csv.reader([stream.readline().decode("utf-8-sig")], strict=True))
+            if header != [*columns, "Class"]:
+                raise ValueError(invalid)
+            for line in stream:
+                prefix, separator, _ = line.rpartition(b",")
+                if not separator:
+                    raise ValueError(invalid)
+                record = next(csv.reader([prefix.decode("utf-8")], strict=True))
+                if len(record) != len(columns):
+                    raise ValueError(invalid)
+                batch.append([float(value) for value in record])
+                if len(batch) == 2048:
+                    compare_batch()
+            if batch:
+                compare_batch()
+        except (csv.Error, UnicodeError, StopIteration, ValueError, OverflowError) as exc:
+            raise ValueError(invalid) from exc
+    if offset != len(values) or not np.isfinite(values).all():
+        raise ValueError(invalid)
+
+
 def _verify_source_retention(cohort, source, frozen_metadata=None):
     """Check exact label-blind duplicate exclusion against authenticated predictors."""
     raw = _read_predictors(source, SOURCE_SHA256)
+    _verify_predictor_values(raw, source)
     values = raw.loc[:, ["Time", *ULB_FEATURES]].to_numpy()
     _, first, counts = np.unique(values, axis=0, return_index=True, return_counts=True)
     singletons = first[counts == 1]

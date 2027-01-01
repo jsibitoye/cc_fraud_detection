@@ -48,6 +48,32 @@ class SourceToReplayTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid replay development row identities"):
                 replay._development_for_replay(Path("unused.csv"), duplicated)
 
+    def test_replay_rejects_shared_predictor_value_defect(self):
+        n = 4100
+        frame = pd.DataFrame({name: np.arange(n, dtype=float) / 17 for name in source.ULB_FEATURES})
+        frame.insert(0, "Time", np.arange(n) * 90.0)
+        frame["Class"] = "DO_NOT_READ_FINAL"
+        with TemporaryDirectory() as d:
+            csv = Path(d) / "predictors.csv"
+            frame.to_csv(csv, index=False)
+            digest = sha256(csv)
+            raw = source._read_predictors(csv, digest)
+            with patch.object(replay, "SOURCE_SHA256", digest), \
+                    patch.object(source, "_read_labels", side_effect=AssertionError("Unexpected label read")):
+                cohort = source.UlbCohort(csv, digest, raw)
+                replay._verify_source_retention(cohort, csv, cohort.metadata())
+                changed = raw.copy()
+                changed.loc[4099, "V7"] += 1
+                truncated = raw.iloc[:-1].copy()
+                for altered in (changed, truncated):
+                    with self.subTest(rows=len(altered)):
+                        # Simulate a reader defect shared by producer and verifier.
+                        faulty = source.UlbCohort(csv, digest, altered)
+                        with patch.object(source, "_read_predictors", return_value=altered), \
+                                patch.object(replay, "_read_predictors", return_value=altered):
+                            with self.assertRaisesRegex(ValueError, "Frozen source predictor values differ"):
+                                replay._verify_source_retention(faulty, csv, faulty.metadata())
+
     def test_rehashed_freeze_with_shared_maturity_defect_is_rejected(self):
         n = 4000
         frame = pd.DataFrame({name: np.arange(n, dtype=float) for name in source.ULB_FEATURES})
