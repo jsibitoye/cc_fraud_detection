@@ -20,6 +20,25 @@ def policy_fixture():
                 hypothetical_cost={'1_0_20':23, '1_2_100':105, '1_5_500':508})
 
 
+def capacity_fixture(reviews):
+    rows, fraud = 11, 3
+    tp = min(reviews, fraud)
+    fp, fn = reviews - tp, fraud - tp
+    tn = rows - fraud - fp
+    return dict(rows=rows, positives=fraud, tp=tp, fp=fp, fn=fn, tn=tn, reviews=reviews,
+                precision=tp/reviews if reviews else None, recall=tp/fraud,
+                f1=2*tp/(reviews+fraud), fpr=fp/(fp+tn), fnr=fn/fraud,
+                alerts_per_1000=1000*reviews/rows,
+                hypothetical_cost={'1_0_20':reviews+20*fn, '1_2_100':reviews+2*fp+100*fn,
+                                   '1_5_500':reviews+5*fp+500*fn},
+                fraud_label_amount=10*tp, fraud_by_elapsed_hour={'0':tp})
+
+
+def capacities_fixture():
+    return {**{f'retrospective_{k}':capacity_fixture(11) for k in (25,50,100,200)},
+            'hourly_5_per_1000':capacity_fixture(0)}
+
+
 def fixture():
     bins = [dict(lower=0, upper=.1, n=8, average_prediction=.02, event_rate=.125),
             dict(lower=.1, upper=.2, n=1, average_prediction=.17319, event_rate=1),
@@ -29,9 +48,9 @@ def fixture():
     arms = {name: dict(average_precision=.5, roc_auc=.6, brier_score=.2,
                       calibration_bins=copy.deepcopy(bins),
                       precision_recall={'recall':[1, 0], 'precision':[.2, 1]},
-                      policies=copy.deepcopy(policies), capacity={'hourly_5_per_1000':{'tp':2}})
+                      policies=copy.deepcopy(policies), capacity=capacities_fixture())
             for name, _, _ in report.VISUAL_ARMS}
-    population = dict(rows=11, fraud=3, arms=arms, amount_first={}, uniform_random={},
+    population = dict(rows=11, fraud=3, arms=arms, amount_first=capacities_fixture(), uniform_random={'hourly_5_per_1000':{'reviews':0}},
                       paired_threshold_contrast={'primary_arm':next(iter(arms)),
                                                  'paired_contrasts':{next(iter(arms)): {}}})
     return dict(populations={'all':population, 'exclude_exact_model_input_overlap':copy.deepcopy(population)},
@@ -136,6 +155,38 @@ class SummaryPrivacyTests(unittest.TestCase):
         next(iter(private['populations']['all']['arms'].values()))['policies']['validation_fpr_0_001'] = policy
         public = report.summarize(private)
         self.assertEqual(public['models'][0]['validation_fpr_0_001'], policy)
+
+    def test_capacity_projection_drops_private_extensions(self):
+        private = fixture()
+        selected = private['populations']['all']
+        for capacity in [selected['amount_first']] + [arm['capacity'] for arm in selected['arms'].values()]:
+            capacity['synthetic-private-marker'] = {'row': 'private'}
+            capacity['retrospective_25']['private_record'] = 'synthetic-private-marker'
+            capacity['retrospective_25']['hypothetical_cost']['private_record'] = 'synthetic-private-marker'
+        before = copy.deepcopy(private)
+        public = report.summarize(private)
+        self.assertEqual(private, before)
+        self.assertNotIn('synthetic-private-marker', json.dumps(public))
+        self.assertEqual(public['amount_first'], capacities_fixture())
+        self.assertEqual(public['models'][0]['capacities'], capacities_fixture())
+
+    def test_capacity_rejects_false_counts_budget_cost_and_hours(self):
+        for key, value in (('reviews', 10), ('rows', 12), ('tp', True), ('precision', .25),
+                           ('alerts_per_1000', 1), ('fraud_label_amount', float('inf')),
+                           ('fraud_by_elapsed_hour', {'private-record':3}),
+                           ('fraud_by_elapsed_hour', {'0':2}),
+                           ('hypothetical_cost', {'1_0_20':12,'1_2_100':27,'1_5_500':51})):
+            with self.subTest(key=key, value=value):
+                private = fixture()
+                private['populations']['all']['amount_first']['retrospective_25'][key] = value
+                with self.assertRaises(ValueError):
+                    report.summarize(private)
+
+    def test_capacity_rejects_invalid_hourly_budget(self):
+        private = fixture()
+        private['populations']['all']['uniform_random']['hourly_5_per_1000']['reviews'] = 1
+        with self.assertRaises(ValueError):
+            report.summarize(private)
 
     def test_plot_does_not_receive_singleton_values_even_with_private_input(self):
         # Call the plotting helper directly with a deliberately unsanitized summary.

@@ -94,10 +94,66 @@ def public_threshold_policy(row):
     return result
 
 
+CAPACITY_QUOTAS = (25, 50, 100, 200)
+CAPACITY_NAMES = tuple(f"retrospective_{k}" for k in CAPACITY_QUOTAS) + ("hourly_5_per_1000",)
+
+
+def public_capacity(row, rows, fraud, reviews):
+    """Project the declared aggregate capacity schema and reconcile its counts."""
+    if type(rows) is not int or type(fraud) is not int or not 0 <= fraud <= rows or rows == 0:
+        raise ValueError("Invalid public capacity population")
+    result = {key: row[key] for key in ("rows", "positives", "tp", "fp", "fn", "tn", "reviews")}
+    if any(type(value) is not int or value < 0 for value in result.values()):
+        raise ValueError("Invalid public capacity count")
+    tp, fp, fn, tn = (result[key] for key in ("tp", "fp", "fn", "tn"))
+    if (result["rows"] != rows or result["positives"] != fraud or tp + fn != fraud
+            or tp + fp + fn + tn != rows or tp + fp != result["reviews"]
+            or result["reviews"] != reviews):
+        raise ValueError("Inconsistent public capacity counts")
+    for key, numerator, denominator in (("precision", tp, reviews), ("recall", tp, fraud),
+                                         ("f1", 2 * tp, reviews + fraud), ("fpr", fp, fp + tn),
+                                         ("fnr", fn, fraud), ("alerts_per_1000", 1000 * reviews, rows)):
+        value = row[key]
+        expected = numerator / denominator if denominator else None
+        if (expected is None and value is not None) or (expected is not None and
+                (type(value) not in (int, float) or value != expected)):
+            raise ValueError("Inconsistent public capacity ratio")
+        result[key] = value
+    costs = {"1_0_20": reviews + 20 * fn, "1_2_100": reviews + 2 * fp + 100 * fn,
+             "1_5_500": reviews + 5 * fp + 500 * fn}
+    if any(type(row["hypothetical_cost"][key]) is not int or row["hypothetical_cost"][key] != value
+           for key, value in costs.items()):
+        raise ValueError("Inconsistent public capacity cost")
+    result["hypothetical_cost"] = costs
+    amount = row["fraud_label_amount"]
+    if type(amount) not in (int, float) or not 0 <= amount < float("inf") or (tp == 0 and amount != 0):
+        raise ValueError("Invalid public capacity amount")
+    result["fraud_label_amount"] = amount
+    hourly = row["fraud_by_elapsed_hour"]
+    if not isinstance(hourly, dict) or not hourly or any(
+            type(key) is not str or key not in {str(hour) for hour in range(48)}
+            or type(value) is not int or value < 0 for key, value in hourly.items()):
+        raise ValueError("Invalid public capacity hour counts")
+    if sum(hourly.values()) != tp:
+        raise ValueError("Inconsistent public capacity hour counts")
+    result["fraud_by_elapsed_hour"] = dict(hourly)
+    return result
+
+
+def public_capacities(capacities, rows, fraud, hourly_reviews):
+    """Use only preregistered quotas; the random reference supplies common hourly workload."""
+    if type(hourly_reviews) is not int or not 0 <= hourly_reviews <= rows * 5 // 1000:
+        raise ValueError("Invalid public hourly review budget")
+    return {name: public_capacity(capacities[name], rows, fraud, reviews)
+            for name, reviews in zip(CAPACITY_NAMES,
+                tuple(min(k, rows) for k in CAPACITY_QUOTAS) + (hourly_reviews,), strict=True)}
+
+
 def summarize(document):
     selected = document["populations"]["all"]
     sensitivity = document["populations"]["exclude_exact_model_input_overlap"]
     primary = selected["paired_threshold_contrast"]["primary_arm"]
+    hourly_reviews = selected["uniform_random"]["hourly_5_per_1000"]["reviews"]
     models = []
     for name, metrics in selected["arms"].items():
         family, treatment, feature_set, seed = name.rsplit("-", maxsplit=3)
@@ -110,10 +166,10 @@ def summarize(document):
                        "raw_fixed_threshold": public_threshold_policy(metrics["policies"]["common_raw_0_50"]),
                        "validation_fpr_0_001": public_threshold_policy(metrics["policies"]["validation_fpr_0_001"]),
                        "validation_fpr_0_01": public_threshold_policy(metrics["policies"]["validation_fpr_0_01"]),
-                       "capacities": metrics["capacity"]})
+                       "capacities": public_capacities(metrics["capacity"], selected["rows"], selected["fraud"], hourly_reviews)})
     return {"dataset": "ULB / Worldline real anonymized card transactions", "result_scope": "Exploratory, reused public chronological evaluation",
             "rows": selected["rows"], "fraud": selected["fraud"], "models": models,
-            "amount_first": selected["amount_first"], "uniform_random": selected["uniform_random"],
+            "amount_first": public_capacities(selected["amount_first"], selected["rows"], selected["fraud"], hourly_reviews), "uniform_random": selected["uniform_random"],
             "primary_contrast": selected["paired_threshold_contrast"]["paired_contrasts"][primary],
             "paired_threshold_contrasts": selected["paired_threshold_contrast"]["paired_contrasts"],
             "uncertainty": {key: value for key, value in selected["paired_threshold_contrast"].items() if key != "paired_contrasts"},
