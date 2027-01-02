@@ -13,16 +13,23 @@ except ModuleNotFoundError:
     import summarize_ulb_treatment_study as report
 
 
+def policy_fixture():
+    return dict(rows=11, positives=3, tp=2, fp=1, fn=1, tn=7, reviews=3,
+                precision=2/3, recall=2/3, f1=2/3, fpr=1/8, fnr=1/3,
+                threshold=.5, alerts_per_1000=3000/11,
+                hypothetical_cost={'1_0_20':23, '1_2_100':105, '1_5_500':508})
+
+
 def fixture():
     bins = [dict(lower=0, upper=.1, n=8, average_prediction=.02, event_rate=.125),
             dict(lower=.1, upper=.2, n=1, average_prediction=.17319, event_rate=1),
             dict(lower=.2, upper=.3, n=2, average_prediction=.25, event_rate=.5)]
-    policies = {name: {} for name in ('common_calibrated_0_50', 'validation_f1', 'common_raw_0_50',
+    policies = {name: policy_fixture() for name in ('common_calibrated_0_50', 'validation_f1', 'common_raw_0_50',
                                       'validation_fpr_0_001', 'validation_fpr_0_01')}
     arms = {name: dict(average_precision=.5, roc_auc=.6, brier_score=.2,
                       calibration_bins=copy.deepcopy(bins),
                       precision_recall={'recall':[1, 0], 'precision':[.2, 1]},
-                      policies=policies, capacity={'hourly_5_per_1000':{'tp':2}})
+                      policies=copy.deepcopy(policies), capacity={'hourly_5_per_1000':{'tp':2}})
             for name, _, _ in report.VISUAL_ARMS}
     population = dict(rows=11, fraud=3, arms=arms, amount_first={}, uniform_random={},
                       paired_threshold_contrast={'primary_arm':next(iter(arms)),
@@ -91,6 +98,44 @@ class SummaryPrivacyTests(unittest.TestCase):
                  'thresholds': ['synthetic-private-marker']}
         self.assertEqual(report.compact_curve(curve),
                          {'recall': [1, .5, .5, 0], 'precision': [.1, .2, .4, 1]})
+
+    def test_policy_projection_excludes_nested_private_extensions(self):
+        private = fixture()
+        for arm in private['populations']['all']['arms'].values():
+            for policy in arm['policies'].values():
+                policy['private_record'] = {'transaction': 'synthetic-private-marker'}
+                policy['hypothetical_cost']['private_record'] = 'synthetic-private-marker'
+        before = copy.deepcopy(private)
+        public = report.summarize(private)
+        self.assertEqual(private, before)
+        self.assertNotIn('synthetic-private-marker', json.dumps(public))
+        self.assertEqual(public['models'][0]['fixed_threshold'], policy_fixture())
+
+    def test_policy_and_ranking_metrics_reject_nonpublic_values(self):
+        for field, value in (('threshold', {'row': 'private'}), ('tp', True),
+                             ('precision', float('nan')), ('reviews', 10),
+                             ('alerts_per_1000', 1001), ('threshold', None)):
+            with self.subTest(field=field, value=value):
+                private = fixture()
+                next(iter(private['populations']['all']['arms'].values()))['policies']['validation_f1'][field] = value
+                with self.assertRaises(ValueError):
+                    report.summarize(private)
+        for field in ('average_precision', 'roc_auc', 'brier_score'):
+            with self.subTest(field=field):
+                private = fixture()
+                next(iter(private['populations']['all']['arms'].values()))[field] = {'row': 'private'}
+                with self.assertRaises(ValueError):
+                    report.summarize(private)
+
+    def test_null_threshold_and_undefined_precision_remain_supported(self):
+        policy = policy_fixture()
+        policy.update(threshold=None, precision=None, reviews=0, tp=0, fp=0,
+                      fn=3, tn=8, recall=0, f1=0, fpr=0, fnr=1,
+                      alerts_per_1000=0, hypothetical_cost={'1_0_20':60,'1_2_100':300,'1_5_500':1500})
+        private = fixture()
+        next(iter(private['populations']['all']['arms'].values()))['policies']['validation_fpr_0_001'] = policy
+        public = report.summarize(private)
+        self.assertEqual(public['models'][0]['validation_fpr_0_001'], policy)
 
     def test_plot_does_not_receive_singleton_values_even_with_private_input(self):
         # Call the plotting helper directly with a deliberately unsanitized summary.
