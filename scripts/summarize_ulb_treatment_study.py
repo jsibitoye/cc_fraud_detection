@@ -69,7 +69,7 @@ def public_probability(value, *, nullable=False):
     return value
 
 
-def public_threshold_policy(row):
+def public_threshold_policy(row, *, population_rows=None, population_fraud=None, fixed=False):
     """Project aggregate threshold results; never forward private extensions."""
     def count(value):
         if type(value) is not int or value < 0:
@@ -78,19 +78,29 @@ def public_threshold_policy(row):
 
     result = {key: count(row[key]) for key in
               ("rows", "positives", "tp", "fp", "fn", "tn", "reviews")}
-    for key in ("precision", "recall", "f1", "fpr", "fnr", "threshold"):
-        result[key] = public_probability(row[key], nullable=True)
-    rate = row["alerts_per_1000"]
-    if type(rate) not in (int, float) or not 0 <= rate <= 1000:
-        raise ValueError("Invalid public alert rate")
-    result["alerts_per_1000"] = rate
-    result["hypothetical_cost"] = {key: count(row["hypothetical_cost"][key])
-                                   for key in ("1_0_20", "1_2_100", "1_5_500")}
+    result["threshold"] = public_probability(row["threshold"], nullable=True)
     tp, fp, fn, tn = (result[key] for key in ("tp", "fp", "fn", "tn"))
-    if (result["rows"] != tp + fp + fn + tn or result["positives"] != tp + fn
-            or result["reviews"] != tp + fp
-            or (result["threshold"] is None and result["reviews"] != 0)):
-        raise ValueError("Inconsistent public policy counts")
+    rows, fraud, reviews = (result[key] for key in ("rows", "positives", "reviews"))
+    if (rows == 0 or rows != tp + fp + fn + tn or fraud != tp + fn
+            or reviews != tp + fp or (result["threshold"] is None and reviews != 0)
+            or (population_rows is not None and rows != population_rows)
+            or (population_fraud is not None and fraud != population_fraud)
+            or (fixed and result["threshold"] != .5)):
+        raise ValueError("Inconsistent public policy counts or threshold")
+    for key, numerator, denominator in (("precision", tp, reviews), ("recall", tp, fraud),
+                                         ("f1", 2 * tp, reviews + fraud), ("fpr", fp, fp + tn),
+                                         ("fnr", fn, fraud), ("alerts_per_1000", 1000 * reviews, rows)):
+        value = row[key]
+        expected = numerator / denominator if denominator else None
+        if (expected is None and value is not None) or (expected is not None and
+                (type(value) not in (int, float) or value != expected)):
+            raise ValueError("Inconsistent public policy ratio")
+        result[key] = value
+    costs = {"1_0_20": reviews + 20 * fn, "1_2_100": reviews + 2 * fp + 100 * fn,
+             "1_5_500": reviews + 5 * fp + 500 * fn}
+    if any(count(row["hypothetical_cost"][key]) != value for key, value in costs.items()):
+        raise ValueError("Inconsistent public policy cost")
+    result["hypothetical_cost"] = costs
     return result
 
 
@@ -161,11 +171,11 @@ def summarize(document):
                        "average_precision": public_probability(metrics["average_precision"]), "roc_auc": public_probability(metrics["roc_auc"]),
                        "brier_score": public_probability(metrics["brier_score"]), "calibration_bins": public_calibration_bins(metrics["calibration_bins"]),
                        "precision_recall": compact_curve(metrics["precision_recall"]),
-                       "fixed_threshold": public_threshold_policy(metrics["policies"]["common_calibrated_0_50"]),
-                       "validation_threshold": public_threshold_policy(metrics["policies"]["validation_f1"]),
-                       "raw_fixed_threshold": public_threshold_policy(metrics["policies"]["common_raw_0_50"]),
-                       "validation_fpr_0_001": public_threshold_policy(metrics["policies"]["validation_fpr_0_001"]),
-                       "validation_fpr_0_01": public_threshold_policy(metrics["policies"]["validation_fpr_0_01"]),
+                       "fixed_threshold": public_threshold_policy(metrics["policies"]["common_calibrated_0_50"], population_rows=selected["rows"], population_fraud=selected["fraud"], fixed=True),
+                       "validation_threshold": public_threshold_policy(metrics["policies"]["validation_f1"], population_rows=selected["rows"], population_fraud=selected["fraud"]),
+                       "raw_fixed_threshold": public_threshold_policy(metrics["policies"]["common_raw_0_50"], population_rows=selected["rows"], population_fraud=selected["fraud"], fixed=True),
+                       "validation_fpr_0_001": public_threshold_policy(metrics["policies"]["validation_fpr_0_001"], population_rows=selected["rows"], population_fraud=selected["fraud"]),
+                       "validation_fpr_0_01": public_threshold_policy(metrics["policies"]["validation_fpr_0_01"], population_rows=selected["rows"], population_fraud=selected["fraud"]),
                        "capacities": public_capacities(metrics["capacity"], selected["rows"], selected["fraud"], hourly_reviews)})
     return {"dataset": "ULB / Worldline real anonymized card transactions", "result_scope": "Exploratory, reused public chronological evaluation",
             "rows": selected["rows"], "fraud": selected["fraud"], "models": models,

@@ -146,6 +146,27 @@ class SummaryPrivacyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     report.summarize(private)
 
+    def test_threshold_policy_reconciles_ratios_and_costs(self):
+        for key, value in (("precision", .1), ("recall", .1), ("f1", .1),
+                           ("fpr", .2), ("fnr", .2), ("alerts_per_1000", 1),
+                           ("hypothetical_cost", {"1_0_20": 0, "1_2_100": 0, "1_5_500": 0})):
+            with self.subTest(key=key):
+                private = fixture()
+                arm = next(iter(private["populations"]["all"]["arms"].values()))
+                arm["policies"]["validation_f1"][key] = value
+                with self.assertRaises(ValueError):
+                    report.summarize(private)
+
+    def test_threshold_policy_rejects_wrong_population_and_fixed_cut(self):
+        for changes in ({"rows": 12, "tn": 8, "fpr": 1/9, "alerts_per_1000": 250},
+                        {"threshold": .4}):
+            with self.subTest(changes=changes):
+                private = fixture()
+                arm = next(iter(private["populations"]["all"]["arms"].values()))
+                arm["policies"]["common_calibrated_0_50"].update(changes)
+                with self.assertRaises(ValueError):
+                    report.summarize(private)
+
     def test_null_threshold_and_undefined_precision_remain_supported(self):
         policy = policy_fixture()
         policy.update(threshold=None, precision=None, reviews=0, tp=0, fp=0,
