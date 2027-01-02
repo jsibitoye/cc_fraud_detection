@@ -23,7 +23,17 @@ VISUAL_ARMS = (
 
 def compact_curve(curve):
     """Preserve vertical jumps and remove redundant points without releasing thresholds."""
-    recall = curve["recall"]
+    recall, precision = curve["recall"], curve["precision"]
+    if (not isinstance(recall, list) or not isinstance(precision, list)
+            or not recall or len(recall) != len(precision)):
+        raise ValueError("Invalid public precision-recall curve shape")
+    # Validate every point, including points discarded by compaction. Do not
+    # propagate nonnumeric values or private extension records to the report.
+    for values in (recall, precision):
+        if any(type(value) not in (int, float) or not 0 <= value <= 1 for value in values):
+            raise ValueError("Invalid public precision-recall probability")
+    if any(left < right for left, right in zip(recall, recall[1:])):
+        raise ValueError("Public recall must be nonincreasing")
     keep = [row for row in range(len(recall)) if row == 0 or row == len(recall) - 1
             or recall[row] != recall[row - 1] or recall[row] != recall[row + 1]]
     return {key: [curve[key][row] for row in keep] for key in ("recall", "precision")}

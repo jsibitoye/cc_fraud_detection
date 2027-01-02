@@ -71,6 +71,27 @@ class SummaryPrivacyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     report.summarize(private)
 
+    def test_curve_rejects_invalid_points_before_compaction(self):
+        cases = (
+            {'recall': [1, 0], 'precision': [{'row': 'synthetic-private-marker'}, 1]},
+            {'recall': [1, .5, .5, .5, 0], 'precision': [.1, .2, 'hidden-private-marker', .4, 1]},
+            {'recall': [1, True, 0], 'precision': [.1, .2, 1]},
+            {'recall': [1, .5, 0], 'precision': [.1, float('nan'), 1]},
+            {'recall': [1, 0], 'precision': [.1, 2]},
+            {'recall': [1, .4, .6, 0], 'precision': [.1, .2, .3, 1]},
+            {'recall': [1, 0], 'precision': [.1, 1, .5]},
+            {'recall': [], 'precision': []},
+        )
+        for curve in cases:
+            with self.subTest(curve=curve), self.assertRaises(ValueError):
+                report.compact_curve(curve)
+
+    def test_curve_preserves_vertical_jumps_and_drops_private_extensions(self):
+        curve = {'recall': [1, .5, .5, .5, 0], 'precision': [.1, .2, .3, .4, 1],
+                 'thresholds': ['synthetic-private-marker']}
+        self.assertEqual(report.compact_curve(curve),
+                         {'recall': [1, .5, .5, 0], 'precision': [.1, .2, .4, 1]})
+
     def test_plot_does_not_receive_singleton_values_even_with_private_input(self):
         # Call the plotting helper directly with a deliberately unsanitized summary.
         summary = report.summarize(fixture())
