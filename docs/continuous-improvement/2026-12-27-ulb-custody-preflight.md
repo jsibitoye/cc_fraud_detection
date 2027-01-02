@@ -1,0 +1,11 @@
+# December 27, 2026 Central — recovered artifact custody preflight
+
+Base 26c8b9f569af67636749df20eee9827e9d8aa2cd, tree 0c7f51a0cc9b5896c545e8f69d7b7181ba562c1f. Existing draft PR #24. Add --custody-only to the artifact verifier: verify the separately trusted freeze, all registered checkpoints, exact artifact membership, and bounded model/score bytes without acquiring source data, comparing runtime bindings, deserializing models or interpreting score arrays. This is a recovery triage tool, not a model replay or a safety attestation. The historical replay additionally rejects an authenticated checkpoint with an undeclared artifact member; the old replay accepted it.
+
+Command: OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 python -B real_harness.py in the private selected-module harness. Baseline 27/33 passed, one reproduced defect and five errors due to absent new feature. Candidate 33/33 passed (3.018s), including all 31 synthetic producer artifacts in custody, sampled and full-cohort modes. Acquisition/runtime binding substituted in the harness. No historical artifacts or original dataset obtained, no new performance estimates. Exact local candidate Git blobs 4667d4420922630404c18569f546b77d36345c86 and df90143d4bc176433db4ee62c1f576beca6df6e4.
+
+For authorized recovered originals, in a prepared project Python environment, run:
+`python -B -m scripts.verify_ulb_treatment_artifacts --custody-only --run PATH --trusted-project-freeze-sha256 DIGEST --receipt NEW_PATH`
+Use the original independently retained digest, not a digest from a newly supplied freeze. The command still imports project research dependencies; matching historical package versions are not checked in this mode. It authenticates file bytes at read time, not subsequent filesystem contents or the identity of their producer. Do not load untrusted Joblib files. The ordinary replay still requires --data and its existing runtime and scoring-source bindings.
+
+Previous exact CI 52095941228 succeeded. New exact CI, historical replay and separate technical review remain outstanding. No merge or deployment. Next: retrieve the original authorized run, use custody-only to screen it before matching-runtime replay, and retain the distinct receipts.
